@@ -1,0 +1,37 @@
+{
+  "manifestVersion": 2,
+  "id": "coder-remote",
+  "name": "Coder",
+  "version": "0.1.0",
+  "description": "Sign in to Coder, download its CLI, start a workspace, and register one SSH host.",
+  "author": {
+    "name": "4F2E4A2E"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/4F2E4A2E/orca-coder",
+  "engines": {
+    "orca": ">=1.4.247"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "coder-remote",
+        "title": "Coder",
+        "icon": "cloud",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "secrets:own"
+    }
+  ]
+}
