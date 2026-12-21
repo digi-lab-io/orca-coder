@@ -3,7 +3,7 @@
   "id": "coder-remote",
   "name": "Coder",
   "version": "0.1.0",
-  "description": "Sign in to Coder, download its CLI, start a workspace, and register one SSH host.",
+  "description": "Open a Coder workspace from the sidebar. The plugin downloads the CLI, starts the workspace, and registers one SSH host.",
   "author": {
     "name": "4F2E4A2E"
   },
