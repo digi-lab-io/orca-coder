@@ -15,7 +15,7 @@ needs both. Its only declared capabilities are its own storage and its own secre
 What it does with that access:
 
 - **Programs it runs:** the Coder CLI it downloads from your deployment, only after the
-  signature check (`version`, `login`, `logout`; `ssh` runs it as the SSH `ProxyCommand`);
+  signature check (`version` and `login`; `ssh` runs it as the SSH `ProxyCommand`);
   `ssh` to your `coder-<workspace>` hosts; and Orca's own `orca` CLI (`host list`,
   `environment list`, `repo list`, `repo add`, and `host connect` if Orca has it; on your
   **Remove from Orca** click also `environment forget` and `host rm`).
@@ -29,7 +29,13 @@ What it does with that access:
   Your browser opens `<deployment>/cli-auth` when you click **Open login page**.
 - **Session token:** in Orca's plugin secrets, and, because the SSH host runs the CLI, also
   in the CLI's config folder in the plugin data folder (`cli/<deployment>/session`, mode
-  0600). Never in `~/.ssh/config`.
+  0600). Never in `~/.ssh/config`. **Sign out** and **Remove deployment** first end the session
+  on the Coder server (`POST /api/v2/users/logout`, which deletes exactly this token; no CLI
+  needed), then delete both copies. If the server cannot be reached within 5 seconds or refuses,
+  the local copies are still deleted and the panel says that the token stays valid on the
+  server until it expires (7 days with Coder's default token lifetime). Coder's
+  Account → Tokens page does not list this kind of session, so it cannot be revoked there. An
+  already invalid token counts as signed out.
 - **Inside the Coder workspace:** it starts a stopped workspace, lists folders, and creates a
   folder only for the default `~/coder-<workspace>` or when you confirm one.
 

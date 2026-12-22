@@ -72,7 +72,22 @@ test('session.check sends the token as a header and drops it when Coder rejects 
   }
 })
 
-test('session.forget removes the CLI config directory when the binary is already gone', async () => {
+type Logout = { url: string; method: string; token: string | null }
+
+/** A fetch that records each logout call and answers with `answer` (a status, or a throw). */
+function logoutServer(answer: number | 'unreachable', calls: Logout[]): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method ?? 'GET',
+      token: new Headers(init?.headers).get('Coder-Session-Token')
+    })
+    if (answer === 'unreachable') throw new TypeError('fetch failed')
+    return new Response(answer === 200 ? '' : '{"message":"Unauthorized"}', { status: answer })
+  }) as typeof fetch
+}
+
+async function signedInWorker() {
   const configDir = join(root, 'data', 'cli', 'dev.coder.com')
   await mkdir(configDir, { recursive: true })
   await writeFile(join(configDir, 'session'), 'pasted-token')
@@ -80,31 +95,54 @@ test('session.forget removes the CLI config directory when the binary is already
     storage: { deployments: [{ ...deployment, username: 'ada' }] },
     secrets: { 'session:dev.coder.com': 'pasted-token' }
   })
-  const worker = await mountWorker(main, { host })
-  const result = await worker.request('session.forget', { safeHost: 'dev.coder.com' })
-  assert.equal(result.warning, null)
-  assert.equal(existsSync(configDir), false)
-  assert.equal(host.data().secrets['session:dev.coder.com'], undefined)
-  await worker.deactivate()
-})
+  return { host, configDir, worker: await mountWorker(main, { host }) }
+}
 
-test('session.forget removes the CLI config directory when logout throws', async () => {
-  const dataDir = join(root, 'data')
-  const configDir = join(dataDir, 'cli', 'dev.coder.com')
-  const binDir = join(dataDir, 'bin', 'dev.coder.com')
-  await mkdir(configDir, { recursive: true })
-  await mkdir(binDir, { recursive: true })
-  await writeFile(join(binDir, binaryName()), 'not-a-binary\n')
-  await writeFile(join(configDir, 'session'), 'pasted-token')
-  const host = mockHost({
-    storage: { deployments: [{ ...deployment, username: 'ada' }] },
-    secrets: { 'session:dev.coder.com': 'pasted-token' }
+for (const [answer, ended] of [
+  [200, true],
+  [401, true],
+  ['unreachable', false],
+  [503, false]
+] as const) {
+  test(`session.forget ends the session on the server first (${answer}) and always clears local data`, async () => {
+    const calls: Logout[] = []
+    const restore = installFetch(logoutServer(answer, calls))
+    try {
+      const { host, configDir, worker } = await signedInWorker()
+      // No CLI binary exists: logout does not need it.
+      assert.equal(existsSync(join(root, 'data', 'bin', 'dev.coder.com', binaryName())), false)
+      const result = await worker.request('session.forget', { safeHost: 'dev.coder.com' })
+      assert.deepEqual(calls, [{ url: 'https://dev.coder.com/api/v2/users/logout', method: 'POST', token: 'pasted-token' }])
+      assert.equal(host.data().secrets['session:dev.coder.com'], undefined)
+      assert.equal(existsSync(configDir), false)
+      if (ended) {
+        assert.equal(result.warning, null)
+      } else {
+        assert.match(result.warning ?? '', /stays valid on the server until it expires/)
+        assert.match(result.warning ?? '', /Account → Tokens/)
+      }
+      assert.equal((result.warning ?? '').includes('pasted-token'), false)
+      assert.equal(worker.logs.some((line) => line.includes('pasted-token')), false)
+      await worker.deactivate()
+    } finally {
+      restore()
+    }
   })
-  const worker = await mountWorker(main, { host })
-  const result = await worker.request('session.forget', { safeHost: 'dev.coder.com' })
-  assert.match(result.warning ?? '', /signed in/)
-  assert.equal(existsSync(configDir), false)
-  await worker.deactivate()
+}
+
+test('session.forget without a stored token removes local data and calls nothing', async () => {
+  const calls: Logout[] = []
+  const restore = installFetch(logoutServer(200, calls))
+  try {
+    const host = mockHost({ storage: { deployments: [{ ...deployment, username: 'ada' }] } })
+    const worker = await mountWorker(main, { host })
+    const result = await worker.request('session.forget', { safeHost: 'dev.coder.com' })
+    assert.equal(result.warning, null)
+    assert.equal(calls.length, 0)
+    await worker.deactivate()
+  } finally {
+    restore()
+  }
 })
 
 test('deployment.add rejects a bad url without fetching', async () => {
@@ -128,33 +166,35 @@ test('deployment.add rejects a bad url without fetching', async () => {
   }
 })
 
-test('deployment.remove deletes the secret and the marked host block', async () => {
-  const alias = 'coder-orca.dev.coder.com--ada--dev'
-  await writeFile(configPath, upsertMarkedBlock('Host kept\n', alias, 'Host coder-block'), { mode: 0o600 })
-  let calls = 0
-  const restore = installFetch(async () => {
-    calls += 1
-    throw new Error('network')
+for (const answer of [200, 401, 'unreachable'] as const) {
+  test(`deployment.remove ends the session (${answer}), then deletes the secret and the marked host block`, async () => {
+    const alias = 'coder-orca.dev.coder.com--ada--dev'
+    await writeFile(configPath, upsertMarkedBlock('Host kept\n', alias, 'Host coder-block'), { mode: 0o600 })
+    const calls: Logout[] = []
+    const restore = installFetch(logoutServer(answer, calls))
+    try {
+      const host = mockHost({
+        storage: { deployments: [{ ...deployment, username: 'ada' }] },
+        secrets: { 'session:dev.coder.com': 'pasted-token' }
+      })
+      const worker = await mountWorker(main, { host })
+      const result = await worker.request('deployment.remove', { safeHost: 'dev.coder.com' })
+      assert.deepEqual(calls, [{ url: 'https://dev.coder.com/api/v2/users/logout', method: 'POST', token: 'pasted-token' }])
+      assert.deepEqual(result.deployments, [])
+      assert.equal(host.data().secrets['session:dev.coder.com'], undefined)
+      const written = await readFile(configPath, 'utf8')
+      assert.equal(written.includes('Host coder-block'), false)
+      assert.equal(written.includes('Host kept'), true)
+      assert.equal(written.includes('pasted-token'), false)
+      if (answer === 'unreachable') assert.match(result.warning ?? '', /stays valid on the server/)
+      else assert.equal(result.warning, null)
+      assert.equal((result.warning ?? '').includes('pasted-token'), false)
+      await worker.deactivate()
+    } finally {
+      restore()
+    }
   })
-  try {
-    const host = mockHost({
-      storage: { deployments: [{ ...deployment, username: 'ada' }] },
-      secrets: { 'session:dev.coder.com': 'pasted-token' }
-    })
-    const worker = await mountWorker(main, { host })
-    const result = await worker.request('deployment.remove', { safeHost: 'dev.coder.com' })
-    assert.deepEqual(result.deployments, [])
-    assert.equal(host.data().secrets['session:dev.coder.com'], undefined)
-    const written = await readFile(configPath, 'utf8')
-    assert.equal(written.includes('Host coder-block'), false)
-    assert.equal(written.includes('Host kept'), true)
-    assert.equal(written.includes('pasted-token'), false)
-    assert.equal(calls, 0)
-    await worker.deactivate()
-  } finally {
-    restore()
-  }
-})
+}
 
 const signedInHost = (results: Record<string, unknown>) =>
   mockHost({

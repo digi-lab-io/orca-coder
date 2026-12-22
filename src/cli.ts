@@ -38,10 +38,6 @@ export function loginArgs(configDir: string, url: string): string[] {
   return ['--global-config', configDir, 'login', '--use-token-as-session', url]
 }
 
-export function logoutArgs(configDir: string): string[] {
-  return ['--global-config', configDir, 'logout', '--yes']
-}
-
 /** Drop session variables so only `loginCli` puts the token in the environment. */
 export function baseEnv(extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = {}
@@ -101,16 +97,6 @@ export async function loginCli(options: {
       `Could not store the CLI session. ${redact(detail, options.token).slice(0, 400)}`.trim()
     )
   }
-}
-
-export async function logoutCli(options: {
-  bin: string
-  configDir: string
-  signal?: AbortSignal
-  run?: RunCli
-}): Promise<void> {
-  const run = options.run ?? execFileText
-  await run(options.bin, logoutArgs(options.configDir), baseEnv(), options.signal)
 }
 
 async function readCliVersion(bin: string, run: RunCli, signal?: AbortSignal): Promise<string> {

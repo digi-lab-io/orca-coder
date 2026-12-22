@@ -1,13 +1,12 @@
 // Orca starts this worker on the first plugin.request. Sessions stay in secrets, and the
 // CLI binary stays in the plugin data directory, never in the repo or in a request body.
-import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 
-import { ensureCli, loginCli, logoutCli } from './cli'
-import { fetchCurrentUser, fetchWorkspace, fetchWorkspaces, startWorkspace } from './coder'
+import { ensureCli, loginCli } from './cli'
+import { endSession, fetchCurrentUser, fetchWorkspace, fetchWorkspaces, sessionLeftOpen, startWorkspace } from './coder'
 import { errorMessage, PluginError, redact } from './errors'
 import { deploymentPaths, pluginDataDir, pluginRootFrom } from './locations'
 import { binaryName } from './platform'
@@ -114,6 +113,16 @@ async function readFolders(orca: OrcaWorkerApi): Promise<Record<string, string>>
   return folders
 }
 
+/** Ends the stored session on the server; null when it ended (or was already invalid). */
+async function endServerSession(orca: OrcaWorkerApi, deployment: Deployment): Promise<string | null> {
+  const token = await orca.secrets.get(secretKey(deployment.safeHost))
+  if (!token) return null
+  const result = await endSession(deployment.url, token)
+  if (result.ended) return null
+  orca.log(`Could not end the session on ${deployment.safeHost}: ${result.reason}.`)
+  return sessionLeftOpen(new URL(deployment.url).host, result.reason)
+}
+
 const BUSY = new Set(['pending', 'starting'])
 
 async function waitRunning(origin: string, token: string, workspaceId: string, signal?: AbortSignal): Promise<string> {
@@ -143,14 +152,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('deployment.remove', async ({ safeHost }) => {
-    const deployments = (await readDeployments(orca)).filter((item) => item.safeHost !== safeHost)
+    const all = await readDeployments(orca)
+    const removed = all.find((item) => item.safeHost === safeHost)
+    // End the session on the server first; local data goes either way.
+    let warning = removed ? await endServerSession(orca, removed) : null
+    const deployments = all.filter((item) => item.safeHost !== safeHost)
     await writeDeployments(orca, deployments)
     await orca.secrets.delete(secretKey(safeHost))
-    let warning: string | null = null
     try {
       await stripHostBlocks(sshConfigPath(), `coder-orca.${safeHost}--`)
     } catch (error) {
-      warning = 'The deployment was removed, but its SSH host block is still in the SSH config.'
+      warning ??= 'The deployment was removed, but its SSH host block is still in the SSH config.'
       orca.log(`SSH config cleanup failed for ${safeHost}: ${errorMessage(error)}`)
     }
     try {
@@ -180,27 +192,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  orca.panels.handle('session.forget', async ({ safeHost }, context) => {
+  orca.panels.handle('session.forget', async ({ safeHost }) => {
     const deployments = await readDeployments(orca)
     const deployment = findDeployment(deployments, safeHost)
+    // End the session on the server first (no CLI needed); local data goes either way.
+    let warning = await endServerSession(orca, deployment)
     await orca.secrets.delete(secretKey(safeHost))
     deployment.username = ''
     await writeDeployments(orca, deployments)
-    let warning: string | null = null
     try {
+      // The CLI's own copy of the token lives in its config directory.
       const paths = deploymentPaths(await pluginDataDir(orca.storage), safeHost, binaryName())
-      try {
-        if (existsSync(paths.binaryPath)) {
-          await logoutCli({ bin: paths.binaryPath, configDir: paths.configDir, signal: context.signal })
-        }
-      } catch (error) {
-        warning = 'The saved session was removed. The CLI may still be signed in on this computer.'
-        orca.log(`CLI logout failed for ${safeHost}: ${errorMessage(error)}`)
-      }
       await rm(paths.configDir, { recursive: true, force: true })
     } catch (error) {
-      warning ??= 'The saved session was removed. The CLI may still be signed in on this computer.'
-      orca.log(`CLI logout failed for ${safeHost}: ${errorMessage(error)}`)
+      warning ??= 'Signed out, but the CLI config directory with its copy of the token could not be removed.'
+      orca.log(`CLI config cleanup failed for ${safeHost}: ${errorMessage(error)}`)
     }
     return { deployments: await withSessions(orca, deployments), warning }
   })

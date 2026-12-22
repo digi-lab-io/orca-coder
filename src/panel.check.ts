@@ -5,7 +5,7 @@ const devStep =
   'Open Settings → SSH hosts and click Connect next to coder-dev. If coder-dev is not listed, click Restore removed hosts… there first. Then press ⌘N and pick coder-dev under Run on.'
 const signedInRequests = {
   'state.get': {
-    version: '0.3.1',
+    version: '0.3.3',
     deployments: [{ url: 'https://coder.example.com', safeHost: 'coder.example.com', username: 'ada', signedIn: true }]
   },
   'workspaces.list': {
@@ -43,7 +43,7 @@ export default defineCheck({
   catalog: {
     requests: {
       'state.get': {
-        version: '0.3.1',
+        version: '0.3.3',
         deployments: [
           { url: 'https://coder.example.com', safeHost: 'coder.example.com', username: 'ada', signedIn: true }
         ]

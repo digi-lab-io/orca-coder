@@ -1,4 +1,4 @@
-import { coderJson, type FetchLike } from './api'
+import { coderJson, fetchManual, type FetchLike } from './api'
 import { PluginError } from './errors'
 import type { WorkspaceInfo } from './protocol'
 
@@ -122,4 +122,37 @@ export async function startWorkspace(
     }
   }
   return status
+}
+
+/** How long sign-out and Remove deployment wait for the server before removing local data anyway. */
+export const LOGOUT_TIMEOUT_MS = 5000
+
+export type SessionEnd = { ended: true } | { ended: false; reason: string }
+
+/**
+ * Ends this session on the Coder server: `POST /api/v2/users/logout` deletes exactly the API key
+ * the request is made with (coderd `postLogout` → `DeleteAPIKeyByID`). The same call `coder
+ * logout` makes, without needing the CLI. A 401 means the token is already invalid, which counts
+ * as ended. The token only goes to the deployment origin (`fetchManual`).
+ */
+export async function endSession(origin: string, token: string, fetchImpl?: FetchLike): Promise<SessionEnd> {
+  try {
+    const response = await fetchManual(`${origin}/api/v2/users/logout`, {
+      origin,
+      token,
+      method: 'POST',
+      signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS),
+      fetchImpl
+    })
+    if (response.ok || response.status === 401) return { ended: true }
+    return { ended: false, reason: `the server answered ${response.status}` }
+  } catch (error) {
+    const name = error && typeof error === 'object' && 'name' in error ? String((error as { name: unknown }).name) : ''
+    return { ended: false, reason: name === 'TimeoutError' ? 'no answer within 5 seconds' : 'it could not be reached' }
+  }
+}
+
+/** What the person reads when the server did not end the session. Never contains the token. */
+export function sessionLeftOpen(host: string, reason: string): string {
+  return `Removed on this computer, but ${host} did not end the session (${reason}). The token stays valid on the server until it expires, after 7 days with Coder's default token lifetime. Coder's Account → Tokens page does not list this kind of session, so it cannot be revoked there.`
 }

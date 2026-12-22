@@ -42,3 +42,16 @@ test('sends the session token only to the deployment origin', async () => {
     { url: 'https://releases.coder.com/cli', token: null }
   ])
 })
+
+test('ending a session gives up after the timeout when the server does not answer', async () => {
+  const { endSession, LOGOUT_TIMEOUT_MS } = await import('./coder')
+  const started = Date.now()
+  const hanging = ((_input: RequestInfo | URL, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+    })) as typeof fetch
+  const result = await endSession('https://dev.coder.com', 'pasted-token', hanging)
+  assert.deepEqual(result, { ended: false, reason: 'no answer within 5 seconds' })
+  const waited = Date.now() - started
+  assert.equal(waited >= LOGOUT_TIMEOUT_MS - 100 && waited < LOGOUT_TIMEOUT_MS + 2000, true)
+})
