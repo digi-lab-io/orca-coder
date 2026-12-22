@@ -1,7 +1,8 @@
 # Throwaway Coder for the orca-coder real-instance test
 
-**TEST ONLY.** Every credential here is public and throwaway. Nothing is persisted:
-`down` deletes users, templates, workspaces and tokens.
+**TEST ONLY.** Every credential here is public and throwaway. There are no volumes:
+`down` deletes users, templates, workspaces and tokens. Stopping the containers or rebooting
+the podman machine keeps them.
 
 One Coder server (`ghcr.io/coder/coder:v2.40.2`, built-in Postgres, no volumes) plus a
 one-shot `coder-init` container that creates:
@@ -21,8 +22,14 @@ podman compose logs -f coder-init   # ~3 min on first run (Terraform providers);
 
 URL: http://localhost:3000 (log in with the admin user above).
 
-`coder-init` runs once per `up`. If you run it again against a server that's already set
-up, it loops on `coder login` and never finishes, so run `down` first.
+Without `-d`, `up` stays attached, and Ctrl+C runs `down`, which wipes everything.
+
+`coder-init` always exits. On a fresh server it does the setup. On one that is already set up
+(you ran `up` again, for example after a podman machine restart) it prints `Coder is already
+set up`, changes nothing and exits 0, so workspaces you deleted stay deleted. If the server
+does not answer after 60 tries (about 2 minutes), or a setup step fails, it prints
+`coder-init FAILED` and exits non-zero. After a setup that stopped halfway, run `down`, then
+`up -d` again.
 
 ## Podman socket (macOS, rootless podman machine)
 
@@ -43,7 +50,8 @@ blocks access otherwise). If your podman machine is rootful, use `/run/podman/po
 
 ## Session token
 
-The init logs print one: `podman compose logs coder-init | tail -1`. To make another:
+The first setup prints one at the end of `podman compose logs coder-init`. A later `up` does
+not print a new one. To make another:
 
 ```sh
 curl -s http://localhost:3000/api/v2/users/login -H 'Content-Type: application/json' \
