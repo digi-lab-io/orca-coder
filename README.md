@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="Coder for Orca. Sign in from the sidebar. The plugin downloads the CLI and opens the workspace as an Orca project.">
+  <img src="./assets/readme/hero.svg" width="100%" alt="orca-coder, an Orca plugin. Open a Coder workspace in Orca. The plugin downloads the CLI, guides one connect, and opens it as a project.">
 </p>
 
 <p align="center">
