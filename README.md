@@ -6,6 +6,38 @@
   <img src="./assets/readme/workflow.svg" width="100%" alt="Steps: add the deployment URL, paste the session token, then click Open in Orca.">
 </p>
 
+## Why full access?
+
+Orca has one level for plugins that run their own code, `trusted-worker`, and always shows it
+as **Full access**. The sandboxed level cannot run programs or write files, and this plugin
+needs both. Its only declared capabilities are its own storage and its own secrets.
+
+What it does with that access:
+
+- **Programs it runs:** the Coder CLI it downloads from your deployment, only after the
+  signature check (`version`, `login`, `logout`; `ssh` runs it as the SSH `ProxyCommand`);
+  `ssh` to your `coder-<workspace>` hosts; and Orca's own `orca` CLI (`host list`,
+  `environment list`, `repo list`, `repo add`, and `host connect` if Orca has it; on your
+  **Remove from Orca** click also `environment forget` and `host rm`).
+- **Files on your computer:** its own blocks in `~/.ssh/config`, between
+  `# --- START CODER ORCA …` and `# --- END CODER ORCA …` lines, with a copy in
+  `~/.ssh/config.coder-orca.bak` before it removes blocks; and its plugin data folder in
+  Orca's user data (the CLI, its signature, and the CLI's config folders). To find that folder
+  it reads `storage.json` of the `*.coder-remote` folders there.
+- **Network:** only your deployment URL (Coder API, CLI download, signature), and
+  `releases.coder.com` for the signature when the deployment has none, without the token.
+  Your browser opens `<deployment>/cli-auth` when you click **Open login page**.
+- **Session token:** in Orca's plugin secrets, and, because the SSH host runs the CLI, also
+  in the CLI's config folder in the plugin data folder (`cli/<deployment>/session`, mode
+  0600). Never in `~/.ssh/config`.
+- **Inside the Coder workspace:** it starts a stopped workspace, lists folders, and creates a
+  folder only for the default `~/coder-<workspace>` or when you confirm one.
+
+What it does not do: it never stops or deletes a Coder workspace, never writes outside its
+own marked blocks in `~/.ssh/config`, never sends the token to any host but your deployment,
+and never removes Orca hosts, servers or projects unless you click **Remove from Orca**, which
+removes only the host and server named `coder-<workspace>`, never projects.
+
 ## Start
 
 Orca 1.4.316 or newer. Coder 2.29.0 or newer. macOS, Linux, and Windows.
@@ -126,6 +158,6 @@ You can sign in, list workspaces, and open one as an Orca project, starting it i
 
 ## Signature check
 
-The plugin downloads the CLI from your deployment and checks the detached signature against Coder's release key before it runs the binary. The session token stays in plugin secrets. The SSH config does not contain it.
+The plugin downloads the CLI from your deployment and checks the detached signature against Coder's release key before it runs the binary. The session token is kept in plugin secrets and in the CLI's config folder (see Why full access?). The SSH config does not contain it.
 
 The check uses [OpenPGP.js](https://github.com/openpgpjs/openpgpjs) 5.11.3, which is LGPL-3.0-or-later. That license is in [`vendor/LICENSE`](vendor/LICENSE). That code keeps its own license. The rest of this project is [Apache 2.0](LICENSE), copyright Digital Lab Austria GmbH. Copies and changes must keep the [`NOTICE`](NOTICE) file.
