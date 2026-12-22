@@ -1,0 +1,46 @@
+# TEST ONLY. Throwaway local Coder for the orca-coder real-instance test.
+# All credentials here are public test values. Never reuse them anywhere.
+# ponytail: no volumes on purpose; `down` wipes users, templates and workspaces.
+
+name: coder-test
+
+x-coder-image: &coder-image ghcr.io/coder/coder:v2.40.2
+
+services:
+  coder:
+    image: *coder-image
+    ports: ["3000:3000"]
+    environment:
+      CODER_HTTP_ADDRESS: 0.0.0.0:3000
+      CODER_ACCESS_URL: http://localhost:3000
+      CODER_TELEMETRY_ENABLE: "false"
+      # No CODER_PG_CONNECTION_URL: Coder runs its built-in Postgres.
+    # Map your VM user to the image's coder user (uid 1000) so it can use the
+    # rootless podman socket, which is owned by that user with mode 0660.
+    userns_mode: keep-id:uid=1000,gid=1000
+    # SELinux in the podman machine blocks container access to the socket.
+    security_opt: [label=disable]
+    volumes:
+      # Path inside the podman machine VM. See README to find yours.
+      - ${PODMAN_SOCKET:-/run/user/501/podman/podman.sock}:/var/run/docker.sock
+
+  # One-shot: first admin user, docker template, one stopped workspace, then exits.
+  coder-init:
+    image: *coder-image
+    depends_on: [coder]
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until coder login http://coder:3000 \
+            --first-user-username admin \
+            --first-user-email admin@example.test \
+            --first-user-password 'TestOnly-Passw0rd!' \
+            --first-user-trial=false; do sleep 2; done
+        coder templates init --id docker /tmp/docker
+        coder templates push docker -d /tmp/docker --yes
+        # The CLI sends "" for the example's empty JetBrains list; pass [] explicitly.
+        coder create test --template docker --parameter 'jetbrains_ides=[]' --yes
+        coder stop test --yes
+        echo "TEST-ONLY session token for the plugin:"
+        coder tokens create --name orca-plugin --lifetime 168h
