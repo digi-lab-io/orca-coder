@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
+  <rect width="1600" height="1000" fill="#0B0D10"/>
+  <rect x="124" y="262" width="56" height="56" fill="#9DB4C8"/>
+  <text x="108" y="580" fill="#E4E7EB" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="268" font-weight="700" letter-spacing="-5">orca-coder</text>
+  <text x="124" y="760" fill="#A7B0B8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="104">Coder workspaces in Orca</text>
+</svg>

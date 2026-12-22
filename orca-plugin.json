@@ -2,13 +2,18 @@
   "manifestVersion": 2,
   "id": "coder-remote",
   "name": "Coder",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Open a Coder workspace as an Orca project from the sidebar. The plugin downloads the CLI, starts the workspace, writes one SSH host and adds the project.",
   "author": {
     "name": "Digital Lab Austria GmbH"
   },
   "license": "Apache-2.0",
   "repository": "https://github.com/digi-lab-io/orca-coder",
+  "icon": "assets/catalog/icon.png",
+  "cover": {
+    "path": "assets/catalog/cover.png",
+    "alt": "orca-coder: Coder workspaces in Orca."
+  },
   "engines": {
     "orca": ">=1.4.316"
   },
@@ -32,6 +37,30 @@
     },
     {
       "kind": "secrets:own"
+    }
+  ],
+  "screenshots": [
+    {
+      "path": "assets/catalog/screenshot-workspaces-dark.png",
+      "alt": "Coder panel listing workspaces dev, docs and ml-train with Open in Orca buttons, and a deleted one with Remove from Orca.",
+      "caption": "Your workspaces, one click to open each in Orca.",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/catalog/screenshot-workspaces-light.png",
+      "alt": "Coder panel listing workspaces dev, docs and ml-train with Open in Orca buttons, and a deleted one with Remove from Orca.",
+      "caption": "Your workspaces, one click to open each in Orca.",
+      "theme": "light"
+    },
+    {
+      "path": "assets/catalog/screenshot-folder.png",
+      "alt": "Folder browser for the workspace demo: default folder, folder to open with Open, Back and Forward, and New folder here.",
+      "caption": "Pick the folder in the workspace that becomes the project."
+    },
+    {
+      "path": "assets/catalog/screenshot-connect.png",
+      "alt": "Connect step for the workspace demo: Settings, SSH hosts, Connect next to coder-demo. The panel then continues by itself.",
+      "caption": "Connect the workspace once; the project then opens by itself."
     }
   ]
 }
