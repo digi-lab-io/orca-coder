@@ -55,16 +55,23 @@ export function proxyCommand(input: {
   ].join(' ')
 }
 
-export function hostBlock(input: { hostAlias: string; proxy: string; platform?: string }): string {
-  if (!ALIAS.test(input.hostAlias) || /[*?!]/.test(input.hostAlias)) {
-    throw new PluginError('action_failed', 'The SSH host name contains a character Orca will not import.')
+/**
+ * `aliases` go on the `Host` line (what Orca and `ssh` show); `hostName` is the long
+ * `coder-orca.<deployment>--<owner>--<workspace>` name the Coder CLI resolves through `%h`.
+ */
+export function hostBlock(input: { aliases: string[]; hostName: string; proxy: string; platform?: string }): string {
+  for (const name of [...input.aliases, input.hostName]) {
+    if (!ALIAS.test(name) || /[*?!]/.test(name)) {
+      throw new PluginError('action_failed', 'The SSH host name contains a character Orca will not import.')
+    }
   }
+  if (input.aliases.length === 0) throw new PluginError('action_failed', 'The SSH host has no name.')
   if (/[\r\n\0]/.test(input.proxy)) {
     throw new PluginError('action_failed', 'The ProxyCommand contains a newline.')
   }
   const options: Record<string, string> = {
     ConnectTimeout: '0',
-    HostName: input.hostAlias,
+    HostName: input.hostName,
     LogLevel: 'ERROR',
     PermitLocalCommand: 'no',
     ProxyCommand: input.proxy,
@@ -77,7 +84,51 @@ export function hostBlock(input: { hostAlias: string; proxy: string; platform?: 
   const lines = Object.keys(options)
     .sort()
     .map((key) => `  ${key} ${options[key]}`)
-  return [`Host ${input.hostAlias}`, ...lines].join('\n')
+  return [`Host ${input.aliases.join(' ')}`, ...lines].join('\n')
+}
+
+/** The `Host` line names of the marked block for `hostName`, and every other `Host` name in the file. */
+export function hostLineNames(raw: string, hostName: string): { own: string[]; taken: Set<string> } {
+  const { start, end } = blockMarkers(hostName)
+  const own: string[] = []
+  const taken = new Set<string>()
+  let inside = false
+  for (const line of raw.split('\n')) {
+    if (line === start) inside = true
+    else if (line === end) inside = false
+    const match = /^\s*host\s+(.+)$/i.exec(line)
+    if (!match) continue
+    const names = match[1].trim().split(/\s+/)
+    if (inside) own.push(...names)
+    else for (const name of names) taken.add(name.toLowerCase())
+  }
+  return { own, taken }
+}
+
+/**
+ * A short, readable `Host` name: `coder-<workspace>`, then `coder-<owner>-<workspace>`, then with
+ * the deployment added, and the long name only if all of those are taken by other entries.
+ * A block written before short names existed keeps its long name as a second name, so Orca
+ * SSH targets imported under it keep connecting.
+ */
+export function chooseAliases(
+  raw: string,
+  input: { hostName: string; owner: string; workspace: string; safeHost: string }
+): string[] {
+  const { own, taken } = hostLineNames(raw, input.hostName)
+  const deployment = input.safeHost.replace(/[_:]+/g, '-').replace(/-+$/, '')
+  const candidates = [
+    `coder-${input.workspace}`,
+    `coder-${input.owner}-${input.workspace}`,
+    `coder-${input.owner}-${input.workspace}-${deployment}`
+  ]
+  const previous = own.find((name) => name !== input.hostName && candidates.includes(name))
+  const short =
+    (previous && !taken.has(previous.toLowerCase()) ? previous : undefined) ??
+    candidates.find((name) => ALIAS.test(name) && !taken.has(name.toLowerCase())) ??
+    input.hostName
+  const keepLong = short !== input.hostName && own.includes(input.hostName)
+  return keepLong ? [short, input.hostName] : [short]
 }
 
 export function blockMarkers(alias: string): { start: string; end: string } {
@@ -122,4 +173,27 @@ export function removeMarkedBlocks(raw: string, hostPrefix: string): string {
     kept.push(line)
   }
   return kept.join('\n').replace(/\n{3,}/g, '\n\n')
+}
+
+/** The marked blocks whose host name starts with `hostPrefix`: each long name and its Host line names. */
+export function markedHosts(raw: string, hostPrefix: string): { hostName: string; aliases: string[] }[] {
+  const start = `# --- START CODER ORCA ${hostPrefix}`
+  const found: { hostName: string; aliases: string[] }[] = []
+  for (const line of raw.split('\n')) {
+    if (!line.startsWith(start) || !line.endsWith(' ---')) continue
+    const hostName = line.slice('# --- START CODER ORCA '.length, -' ---'.length)
+    if (ALIAS.test(hostName)) found.push({ hostName, aliases: hostLineNames(raw, hostName).own })
+  }
+  return found
+}
+
+/** Removes exactly the marked block for `hostName` (not one whose name merely starts with it). */
+export function removeMarkedBlock(raw: string, hostName: string): string {
+  const { start, end } = blockMarkers(hostName)
+  const lines = raw.split('\n')
+  const from = lines.indexOf(start)
+  if (from === -1) return raw
+  let to = lines.indexOf(end, from + 1)
+  if (to === -1) to = from
+  return [...lines.slice(0, from), ...lines.slice(to + 1)].join('\n').replace(/\n{3,}/g, '\n\n')
 }

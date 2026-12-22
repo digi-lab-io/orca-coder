@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="Coder for Orca. Sign in from the sidebar. The plugin downloads the CLI and opens the workspace in an Orca terminal.">
+  <img src="./assets/readme/hero.svg" width="100%" alt="Coder for Orca. Sign in from the sidebar. The plugin downloads the CLI and opens the workspace as an Orca project.">
 </p>
 
 <p align="center">
@@ -16,23 +16,72 @@ Orca 1.4.316 or newer. Coder 2.29.0 or newer. macOS, Linux, and Windows.
 4. Click **Open in Orca** next to a workspace.
 
 **Open in Orca** starts the workspace if it is stopped and waits until it runs. It downloads
-the CLI the first time and writes the SSH host. Then it opens a terminal in the Orca workspace
-you have focused, runs `ssh` into the Coder workspace, and switches to that terminal. If no
-Orca workspace is focused, it uses the first one on this computer.
+the CLI the first time and writes the SSH host `coder-<workspace>`. Then it makes the Orca
+project `coder-<workspace>`:
 
-### What it does not do
+1. If Orca has the SSH target connected and runs its server on it, the plugin creates the
+   folder `~/coder-<workspace>` in the Coder workspace (`mkdir -p`) and adds it as a folder
+   project, the same step as **+ project** with that host picked. If the project already
+   exists, it is reused; other projects on the host are never touched.
+2. If the target is not connected yet, the panel shows this step, with the exact host name:
+   "Open Settings → SSH hosts and click Connect next to coder-test. If coder-test is not listed,
+   click Restore removed hosts… there first. Then press ⌘N and pick coder-test under Run on."
+   (Ctrl+N on Linux and Windows.) It checks every 3 seconds, for up to 10 minutes, and continues
+   by itself as soon as the target is connected. **Cancel** stops waiting. The timeout message
+   repeats the step.
+3. The project shows up in the sidebar with a short success line in the panel. The plugin
+   cannot switch the window to it; click it in the sidebar.
 
-You get a shell in the Coder workspace, in an Orca terminal. You do not get a remote project:
-Orca's file explorer, editor, source control and agents still run on your computer, not in
-the Coder workspace. Orca's plugin API cannot add an SSH target or open a folder on one
-([docs/orca-host-api-gap.md](docs/orca-host-api-gap.md)). For a remote project, add the
-host once in **Settings → SSH** (**Sync ~/.ssh/config** imports it), then open a folder on it.
+The list refreshes by itself every 3 seconds while a workspace is starting, stopping, deleting
+or pending, and whenever the panel comes back into view. When a Coder workspace is deleted, the
+plugin removes the SSH entry it wrote for it from `~/.ssh/config` (only its own marked block,
+after a copy to `~/.ssh/config.coder-orca.bak`) and shows a line with a **Remove from Orca**
+button. Only when you click it, the plugin runs, for exactly `coder-<workspace>`:
 
-Add another URL when you use more than one deployment. Each deployment keeps its own session.
+1. `orca environment forget --environment coder-<workspace> --yes`, if Orca runs a server by that name;
+2. `orca host rm --host ssh:<id>` for the SSH host named `coder-<workspace>`;
+3. removes the plugin's SSH entry for it, if it is still there.
+
+The panel shows the result of each step. Other hosts, servers and projects are never touched.
+
+Orca remembers removed hosts: its `~/.ssh/config` import does not add `coder-<workspace>` back,
+even when you create a Coder workspace with the same name later. Orca's CLI cannot tell the
+plugin about removed hosts, so the connect step and the timeout message name the way back:
+**Settings → SSH hosts → Restore removed hosts…**.
+
+The plugin first tries `orca host connect`, so it connects by itself once Orca has that command.
+Orca 1.4.316 does not, and no plugin method or `commands.run` action opens Create workspace or
+Run on, so the one click stays with you.
+
+Orca names a project after its folder, and its CLI cannot rename one, hence the folder name.
+
+### How it talks to Orca
+
+The plugin API cannot see SSH targets, the Orca server on them, or their projects
+([docs/orca-host-api-gap.md](docs/orca-host-api-gap.md)), so the plugin runs Orca's public CLI:
+`orca host list`, `orca host connect` (when available), `orca repo list --environment <server>`
+and `orca repo add --environment <server> --path <folder> --kind folder`. It needs no Orca
+permissions beyond its own storage and secrets.
 
 ## The host
 
-The plugin writes one `Host` block into your OpenSSH config. The name is one concrete host. It contains no `*`, `?`, or `!`.
+The plugin writes one `Host` block into your OpenSSH config. Orca and `ssh` show its `Host`
+name, which is short: `coder-<workspace>`, for example `coder-dev`. It becomes
+`coder-<owner>-<workspace>`, then gets the deployment added, only when another entry in the
+file already uses that name (the Neovim plugin, another deployment). `HostName` stays the long
+`coder-orca.<deployment>--<owner>--<workspace>`, which the Coder CLI resolves. No name contains
+`*`, `?`, or `!`.
+
+### Blocks from 0.1.1 and older
+
+Older versions used the long name as the `Host` name, so Orca labeled the target
+`coder-orca.http_local…`. The next **Open in Orca** replaces that block in place, never
+duplicating it, as `Host coder-dev coder-orca.…--dev`. Because the long name stays as a second
+name, an Orca SSH target you already imported under it, and the projects on it, keep working.
+
+To get the short label in Orca, open **Settings → SSH** and click **Sync ~/.ssh/config**. It
+adds `coder-dev` as a new target. Open your folder on it again, then remove the old target in
+Settings (or with `orca host rm`). The old target's projects do not move by themselves.
 
 | System | Config file |
 | --- | --- |
@@ -48,10 +97,9 @@ The block sets `StrictHostKeyChecking` to `no`, matching the VS Code extension, 
 
 ## Not in this version
 
-You can sign in, list workspaces, and open one in an Orca terminal, starting it if it is stopped.
+You can sign in, list workspaces, and open one as an Orca project, starting it if it is stopped.
 
 - Creating a workspace from a template
-- A remote project in Orca (see above)
 - An Open in Orca button on the Coder server
 - Installing agent CLIs inside the workspace
 - A listing in the Orca catalog

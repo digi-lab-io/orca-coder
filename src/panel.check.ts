@@ -5,6 +5,7 @@ export default defineCheck({
   signedIn: {
     requests: {
       'state.get': {
+        version: '0.1.1',
         deployments: [
           {
             url: 'https://coder.example.com',
@@ -15,7 +16,7 @@ export default defineCheck({
         ]
       },
       'workspaces.list': {
-        workspaces: [{ id: 'w1', name: 'dev', owner: 'ada', status: 'running' }]
+        gone: [], workspaces: [{ id: 'w1', name: 'dev', owner: 'ada', status: 'running' }]
       }
     }
   }

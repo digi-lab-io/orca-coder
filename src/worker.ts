@@ -12,9 +12,19 @@ import { errorMessage, PluginError, redact } from './errors'
 import { deploymentPaths, pluginDataDir, pluginRootFrom } from './locations'
 import { binaryName } from './platform'
 import type { DeploymentInfo, WorkspaceInfo } from './protocol'
-import { hostBlock, hostNames, proxyCommand } from './ssh-block'
-import { sshConfigPath, stripHostBlocks, writeHostBlock } from './ssh-file'
+import { chooseAliases, hostBlock, hostNames, proxyCommand } from './ssh-block'
+import { removeGoneHosts, removeHostByAlias, sshConfigPath, stripHostBlocks, writeWorkspaceHost } from './ssh-file'
+import {
+  connectTarget,
+  ensureRemoteFolder,
+  ensureRemoteProject,
+  findOrcaHost,
+  type OrcaHost,
+  removeFromOrca,
+  waitForServer
+} from './orca-hosts'
 import { parseDeployment } from './url'
+import { VERSION } from './version'
 
 type Deployment = { url: string; safeHost: string; username: string }
 
@@ -81,6 +91,17 @@ function publicWorkspace(workspace: { id: string; name: string; owner: string; s
   return { id: workspace.id, name: workspace.name, owner: workspace.owner, status: workspace.status }
 }
 
+/** The one step the person does in Orca; the panel then waits and finishes by itself. */
+export function connectStep(host: OrcaHost, alias: string, platform = process.platform): string {
+  if (host.kind === 'server') return ''
+  if (host.kind === 'no-server') return `${host.name} is connected. Waiting for Orca to start its server there.`
+  // Labels as Orca shows them: the Settings section "SSH hosts", the host card's "Connect", the
+  // toolbar's "Restore removed hosts…" (Orca's import never re-adds a removed host), and the
+  // Create worktree shortcut (`workspace.create`, Mod+N).
+  const create = platform === 'darwin' ? '⌘N' : 'Ctrl+N'
+  return `Open Settings → SSH hosts and click Connect next to ${alias}. If ${alias} is not listed, click Restore removed hosts… there first. Then press ${create} and pick ${alias} under Run on.`
+}
+
 const BUSY = new Set(['pending', 'starting'])
 
 async function waitRunning(origin: string, token: string, workspaceId: string, signal?: AbortSignal): Promise<string> {
@@ -93,18 +114,9 @@ async function waitRunning(origin: string, token: string, workspaceId: string, s
   return status
 }
 
-/** The Orca workspace the terminal opens in: the focused one, else the first one on this machine. */
-async function terminalWorkspace(orca: OrcaWorkerApi): Promise<string> {
-  const focused = await orca.host.call('workspace.readContext')
-  if (focused?.workspaceId) return focused.workspaceId
-  const { workspaces } = await orca.host.call('workspace.list')
-  const local = workspaces.find((item) => item.hostId === 'local')
-  if (local) return local.id
-  throw new PluginError('action_failed', 'Open any workspace in Orca first. The Coder terminal opens there.')
-}
-
 export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('state.get', async () => ({
+    version: VERSION,
     deployments: await withSessions(orca, await readDeployments(orca))
   }))
 
@@ -185,21 +197,49 @@ export default function activate(orca: OrcaWorkerApi): void {
     const deployment = findDeployment(await readDeployments(orca), safeHost)
     const token = await requireToken(orca, safeHost)
     try {
-      const workspaces = await fetchWorkspaces(deployment.url, token, context.signal)
-      return { workspaces: workspaces.map(publicWorkspace) }
+      const workspaces = (await fetchWorkspaces(deployment.url, token, context.signal)).filter(
+        (item) => item.status !== 'deleted'
+      )
+      let gone: string[] = []
+      try {
+        const keep = new Set(workspaces.map((item) => hostNames(safeHost, item.owner, item.name).alias))
+        gone = await removeGoneHosts(sshConfigPath(), `coder-orca.${safeHost}--`, keep)
+        if (gone.length > 0) orca.log(`Removed the SSH hosts of deleted workspaces: ${gone.join(', ')}.`)
+      } catch (error) {
+        orca.log(`Could not clean up SSH hosts of deleted workspaces: ${errorMessage(error)}`)
+      }
+      return { workspaces: workspaces.map(publicWorkspace), gone }
     } catch (error) {
       throw fail(error, token)
     }
   })
 
+  orca.panels.handle('host.remove', async ({ alias }) => {
+    const steps = await removeFromOrca(alias)
+    try {
+      const removed = await removeHostByAlias(sshConfigPath(), alias)
+      steps.push({ step: 'SSH config entry', result: removed ? 'done' : 'skipped', detail: removed ? '' : 'none' })
+    } catch (error) {
+      steps.push({ step: 'SSH config entry', result: 'failed', detail: errorMessage(error) })
+    }
+    orca.log(`Remove from Orca ${alias}: ${steps.map((step) => `${step.step} ${step.result}`).join(', ')}.`)
+    return { steps }
+  })
+
+  orca.panels.handle('target.state', async ({ aliases }) => {
+    for (const alias of aliases) {
+      if (!/^[A-Za-z0-9._:-]+$/.test(alias)) throw new PluginError('invalid_params', 'That SSH host name is not valid.')
+    }
+    const host = await findOrcaHost(aliases)
+    return { kind: host.kind, step: connectStep(host, aliases[0] ?? '') }
+  })
+
   orca.panels.handle('workspace.openInOrca', async ({ safeHost, workspaceId }, context) => {
     const deployment = findDeployment(await readDeployments(orca), safeHost)
     const token = await requireToken(orca, safeHost)
-    const progress = (phase: 'start' | 'download' | 'verify' | 'terminal') =>
+    const progress = (phase: 'start' | 'download' | 'verify' | 'project') =>
       orca.panels.post('open.progress', { safeHost, phase })
     try {
-      // Fail before touching Coder when Orca has no workspace to put the terminal in.
-      const target = await terminalWorkspace(orca)
       let workspace = await fetchWorkspace(deployment.url, token, workspaceId, context.signal)
       if (workspace.status !== 'running') {
         progress('start')
@@ -229,32 +269,47 @@ export default function activate(orca: OrcaWorkerApi): void {
         signal: context.signal
       })
       const names = hostNames(safeHost, workspace.owner, workspace.name)
-      const block = hostBlock({
-        hostAlias: names.alias,
-        proxy: proxyCommand({
-          binaryPath: paths.binaryPath,
-          configDir: paths.configDir,
-          networkDir: paths.networkDir,
-          hostPrefix: names.prefix
-        })
+      const proxy = proxyCommand({
+        binaryPath: paths.binaryPath,
+        configDir: paths.configDir,
+        networkDir: paths.networkDir,
+        hostPrefix: names.prefix
       })
       const configPath = sshConfigPath()
+      const host = { hostName: names.alias, owner: workspace.owner, workspace: workspace.name, safeHost, proxy }
+      let written: { aliases: string[]; block: string }
       try {
-        await writeHostBlock(configPath, names.alias, block)
+        written = await writeWorkspaceHost(configPath, host)
       } catch (error) {
         orca.log(`Could not write the SSH config for ${names.alias}.`)
-        return { hostAlias: names.alias, block, configPath, written: false, writeError: errorMessage(error), terminalId: null }
+        const aliases = chooseAliases('', host)
+        const block = hostBlock({ aliases, hostName: names.alias, proxy })
+        return {
+          hostAlias: aliases[0],
+          block,
+          configPath,
+          written: false,
+          writeError: errorMessage(error),
+          project: null,
+          guide: null
+        }
       }
-      progress('terminal')
-      // The alias only holds [A-Za-z0-9_.:-] (hostNames checks it), so it needs no shell quoting.
-      const { terminalId } = await orca.host.call('terminal.create', {
-        workspaceId: target,
-        title: `Coder: ${workspace.name}`,
-        command: `ssh ${names.alias}`
-      })
-      if (orca.host.has('terminal.focus')) await orca.host.call('terminal.focus', { terminalId })
-      orca.log(`Opened ${names.alias} in terminal ${terminalId}.`)
-      return { hostAlias: names.alias, block, configPath, written: true, writeError: null, terminalId }
+      const alias = written.aliases[0]
+      const done = { hostAlias: alias, block: written.block, configPath, written: true, writeError: null }
+      let orcaHost = await findOrcaHost(written.aliases)
+      if (orcaHost.kind === 'disconnected') {
+        progress('project')
+        if (await connectTarget(orcaHost.hostId)) orcaHost = await waitForServer(written.aliases)
+      }
+      if (orcaHost.kind !== 'server') {
+        // No terminal while the person connects: the panel shows this step and polls target.state.
+        return { ...done, project: null, guide: { aliases: written.aliases, step: connectStep(orcaHost, alias) } }
+      }
+      progress('project')
+      const folder = await ensureRemoteFolder(alias, workspace.name)
+      const project = await ensureRemoteProject(orcaHost.server, folder)
+      orca.log(`${project.added ? 'Added' : 'Found'} project ${project.path} on ${orcaHost.name}.`)
+      return { ...done, project, guide: null }
     } catch (error) {
       throw fail(error, token)
     }

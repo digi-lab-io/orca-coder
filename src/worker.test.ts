@@ -8,6 +8,7 @@ import { assert, beforeEach, mockHost, mountWorker, test } from 'orca/testing'
 import { binaryName } from './platform'
 import { upsertMarkedBlock } from './ssh-block'
 import * as main from './worker'
+import { connectStep } from './worker'
 
 const root = mkdtempSync(join(tmpdir(), 'coder-orca-worker-'))
 const configPath = join(root, 'ssh-config')
@@ -162,31 +163,7 @@ const signedInHost = (results: Record<string, unknown>) =>
     results
   })
 
-test('workspace.openInOrca needs an Orca workspace for the terminal before it calls Coder', async () => {
-  let calls = 0
-  const restore = installFetch(async () => {
-    calls += 1
-    throw new Error('network')
-  })
-  try {
-    const host = signedInHost({
-      'workspace.readContext': null,
-      'workspace.list': { workspaces: [], truncated: false }
-    })
-    const worker = await mountWorker(main, { host })
-    await assert.rejects(
-      () => worker.request('workspace.openInOrca', { safeHost: 'dev.coder.com', workspaceId: 'w1' }),
-      /Open any workspace in Orca first/
-    )
-    assert.equal(calls, 0)
-    assert.deepEqual(host.callsOf('terminal.create'), [])
-    await worker.deactivate()
-  } finally {
-    restore()
-  }
-})
-
-test('workspace.openInOrca starts a stopped workspace and opens no terminal when it does not come up', async () => {
+test('workspace.openInOrca starts a stopped workspace and stops when it does not come up', async () => {
   const seen: string[] = []
   let gets = 0
   const workspace = (status: string) =>
@@ -199,7 +176,10 @@ test('workspace.openInOrca starts a stopped workspace and opens no terminal when
     return workspace(gets <= 2 ? 'stopped' : 'failed')
   })
   try {
-    const host = signedInHost({ 'workspace.readContext': { workspaceId: 'orca-ws', branch: 'main', displayName: 'x', terminals: [] } })
+    const host = signedInHost({
+      'workspace.readContext': { workspaceId: 'orca-ws', branch: 'main', displayName: 'x', terminals: [] },
+      'workspace.list': { workspaces: [{ id: 'orca-ws', kind: 'folder', name: 'x', path: '/x', branch: null, hostId: 'local' }], truncated: false }
+    })
     const worker = await mountWorker(main, { host })
     await assert.rejects(
       () => worker.request('workspace.openInOrca', { safeHost: 'dev.coder.com', workspaceId: 'w1' }),
@@ -211,4 +191,15 @@ test('workspace.openInOrca starts a stopped workspace and opens no terminal when
   } finally {
     restore()
   }
+})
+
+test('the connect step uses Orca labels, the exact host name, and the shortcut per platform', () => {
+  const host = { kind: 'disconnected' as const, name: 'coder-test', hostId: 'ssh-1' }
+  const mac =
+    'Open Settings → SSH hosts and click Connect next to coder-test. If coder-test is not listed, click Restore removed hosts… there first. Then press ⌘N and pick coder-test under Run on.'
+  assert.equal(connectStep(host, 'coder-test', 'darwin'), mac)
+  assert.equal(connectStep({ kind: 'none' }, 'coder-test', 'darwin'), mac)
+  assert.match(connectStep(host, 'coder-test', 'linux'), /Then press Ctrl\+N and pick coder-test under Run on\.$/)
+  assert.match(connectStep({ kind: 'none' }, 'coder-test', 'win32'), /press Ctrl\+N/)
+  assert.equal(connectStep({ kind: 'server', name: 'coder-test', server: 'coder-test' }, 'coder-test'), '')
 })

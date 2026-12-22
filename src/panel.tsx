@@ -22,13 +22,20 @@ import type { DeploymentInfo, OpenResult, WorkspaceInfo } from './protocol'
 
 const deployments = atom<DeploymentInfo[]>([])
 const workspaces = atom<WorkspaceInfo[]>([])
+/** Short SSH host names whose Coder workspace is gone; the panel says how to remove the Orca host. */
+const goneHosts = atom<string[]>([])
+/** Per gone host: what Remove from Orca did, one line per step. */
+const removals = atom<Record<string, string>>({})
 const url = atom('')
 const token = atom('')
 const errorText = atom('')
 const notice = atom('')
 const progress = atom('')
 const opened = atom<OpenResult | null>(null)
+/** The guided connect step shown while the panel waits for the SSH target in Orca. */
+const waiting = atom<{ workspaceId: string; step: string } | null>(null)
 const busy = atom(false)
+const version = atom('')
 const selected = atom('coder-remote.selected', '', { persist: 'plugin' })
 
 function messageOf(error: unknown, secret = ''): string {
@@ -49,10 +56,12 @@ function selectDeployment(safeHost: string): void {
 async function loadWorkspaces(safeHost: string): Promise<void> {
   const listed = await plugin.request('workspaces.list', { safeHost }, { timeoutMs: 120000 })
   set(workspaces, listed.workspaces)
+  if (listed.gone.length > 0) set(goneHosts, [...new Set([...read(goneHosts), ...listed.gone])])
 }
 
 async function load(): Promise<void> {
   const state = await plugin.request('state.get')
+  set(version, state.version)
   set(deployments, state.deployments)
   const have = state.deployments.some((item) => item.safeHost === read(selected))
   const next = have ? read(selected) : (state.deployments[0]?.safeHost ?? '')
@@ -152,12 +161,17 @@ function canOpen(status: string): boolean {
   return ['running', 'stopped', 'starting', 'pending', 'failed', 'canceled', 'cancelled'].includes(status)
 }
 
+/** How often and how long the panel checks whether the person has connected the target. */
+export const WAIT = { everyMs: 3000, forMs: 10 * 60 * 1000 }
+
 async function openInOrca(workspace: WorkspaceInfo): Promise<void> {
   const deployment = currentDeployment()
   if (!deployment) return
+  let guide: OpenResult['guide'] = null
   await run('', async () => {
     set(opened, null)
     set(notice, '')
+    set(waiting, null)
     const result = await plugin.request(
       'workspace.openInOrca',
       { safeHost: deployment.safeHost, workspaceId: workspace.id },
@@ -169,9 +183,62 @@ async function openInOrca(workspace: WorkspaceInfo): Promise<void> {
       workspaces,
       read(workspaces).map((item) => (item.id === workspace.id ? { ...item, status: 'running' } : item))
     )
-    set(notice, result.terminalId ? `Opened ${workspace.name} in a terminal.` : '')
+    guide = result.guide
+    if (result.project) {
+      set(
+        notice,
+        `${result.project.added ? 'Added the project' : 'The project'} ${result.project.name} on ${result.hostAlias} ${result.project.added ? 'is' : 'is already'} in the Orca sidebar.`
+      )
+    }
   })
   set(progress, '')
+  if (guide) await waitForConnect(workspace, guide)
+}
+
+/** Shows the one step, checks the target every few seconds, and finishes the open once it is ready. */
+async function waitForConnect(workspace: WorkspaceInfo, guide: NonNullable<OpenResult['guide']>): Promise<void> {
+  const ticket = { workspaceId: workspace.id, step: guide.step }
+  set(waiting, ticket)
+  const until = Date.now() + WAIT.forMs
+  while (read(waiting) === ticket || read(waiting)?.workspaceId === workspace.id) {
+    try {
+      const state = await plugin.request('target.state', { aliases: guide.aliases })
+      if (read(waiting)?.workspaceId !== workspace.id) return
+      if (state.kind === 'server') {
+        set(waiting, null)
+        await openInOrca(workspace)
+        return
+      }
+      set(waiting, { workspaceId: workspace.id, step: state.step })
+    } catch {
+      // A failed check is retried on the next tick.
+    }
+    if (Date.now() >= until) {
+      set(waiting, null)
+      set(
+        errorText,
+        `Stopped waiting for ${guide.aliases[0]}. Open Settings → SSH hosts and click Connect next to ${guide.aliases[0]}. If ${guide.aliases[0]} is not listed, click Restore removed hosts… there first. Then click Open in Orca again.`
+      )
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, WAIT.everyMs))
+  }
+}
+
+async function removeFromOrca(alias: string): Promise<void> {
+  await run('', async () => {
+    const { steps } = await plugin.request('host.remove', { alias }, { timeoutMs: 120000 })
+    const line = steps
+      .map((step) => `${step.step}: ${step.result === 'done' ? 'removed' : step.result === 'skipped' ? 'none' : `failed (${step.detail})`}`)
+      .join(' · ')
+    set(removals, { ...read(removals), [alias]: line })
+    if (steps.every((step) => step.result !== 'failed')) set(goneHosts, read(goneHosts).filter((item) => item !== alias))
+  })
+}
+
+function cancelWaiting(): void {
+  set(waiting, null)
+  set(notice, 'Stopped waiting.')
 }
 
 async function saveBlock(): Promise<void> {
@@ -191,10 +258,43 @@ const PROGRESS = {
   start: 'Starting the workspace.',
   download: 'Downloading the Coder CLI.',
   verify: 'Checking the CLI signature.',
-  terminal: 'Opening a terminal.'
+  project: 'Adding the project in Orca.'
 } as const
 
+/** Coder states that change by themselves; the list is polled until none is left. */
+export const TRANSITIONAL = new Set(['pending', 'starting', 'stopping', 'deleting', 'canceling'])
+
+function needsPoll(): boolean {
+  return read(workspaces).some((item) => TRANSITIONAL.has(item.status))
+}
+
+/** Every few seconds: reload when the panel comes back into view, or while a workspace is in transition. */
+function watchList(ctx: PanelContext): void {
+  let wasVisible = read(ctx.visible)
+  let inFlight = false
+  const timer = setInterval(() => {
+    const visible = read(ctx.visible)
+    const cameBack = visible && !wasVisible
+    wasVisible = visible
+    const deployment = currentDeployment()
+    if (!visible || inFlight || read(busy) || !deployment?.signedIn) return
+    if (!cameBack && !needsPoll()) return
+    inFlight = true
+    void loadWorkspaces(deployment.safeHost)
+      .catch(() => undefined)
+      .finally(() => {
+        inFlight = false
+      })
+  }, WAIT.everyMs)
+  const stop = () => clearInterval(timer)
+  ctx.subscriptions.push({ dispose: stop })
+  ctx.signal.addEventListener('abort', stop, { once: true })
+  // ponytail: Node (tests) has unref; Orca's panel runtime may not, and does not need it.
+  ;(timer as unknown as { unref?: () => void }).unref?.()
+}
+
 export function setup(ctx: PanelContext): void {
+  watchList(ctx)
   ctx.subscriptions.push(
     plugin.on('open.progress', (payload) => {
       set(progress, PROGRESS[payload.phase])
@@ -217,7 +317,7 @@ export default function Panel() {
     <Stack gap="md">
       <Heading>Coder</Heading>
       <Text muted size="sm">
-        Add a deployment, sign in, and open a workspace in an Orca terminal. You do not install the Coder CLI.
+        Add a deployment, sign in, and open a workspace as an Orca project. You do not install the Coder CLI.
         Creating a workspace from a template is not in this version.
       </Text>
       <Input
@@ -306,6 +406,34 @@ export default function Panel() {
           {failure}
         </Callout>
       ) : null}
+      {read(goneHosts).map((alias) => (
+        <Row key={alias} justify="between" align="center" gap="sm">
+          <Text muted size="sm">
+            {`${alias} is gone: its Coder workspace was deleted, and its SSH entry was removed.`}
+          </Text>
+          <Button variant="outline" tone="danger" disabled={pending} onPress={() => void removeFromOrca(alias)}>
+            Remove from Orca
+          </Button>
+        </Row>
+      ))}
+      {Object.entries(read(removals)).map(([alias, line]) => (
+        <Text key={`removed-${alias}`} size="sm">
+          {`${alias}: ${line}`}
+        </Text>
+      ))}
+      {read(waiting) ? (
+        <Callout tone="accent" title="One step in Orca">
+          <Stack gap="sm">
+            <Text>{read(waiting)?.step}</Text>
+            <Text muted size="xs">
+              Waiting. This continues by itself once it is connected.
+            </Text>
+            <Button variant="outline" onPress={() => cancelWaiting()}>
+              Cancel
+            </Button>
+          </Stack>
+        </Callout>
+      ) : null}
       {result?.written ? (
         <Text muted size="xs">
           Advanced: SSH host {result.hostAlias} in {result.configPath}
@@ -321,6 +449,11 @@ export default function Panel() {
             Save host block
           </Button>
         </Stack>
+      ) : null}
+      {read(version) ? (
+        <Text muted size="xs">
+          orca-coder {read(version)}
+        </Text>
       ) : null}
     </Stack>
   )

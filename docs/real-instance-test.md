@@ -40,6 +40,58 @@ the owner had saved through the panel earlier that day.
 The terminal opened in the Orca workspace that had focus. This run wrote the real
 `~/.ssh/config`. Afterwards the terminal was closed and workspace `test` was stopped again.
 
+## Short Host names (later the same day)
+
+The `Host` name became short (`coder-<workspace>`); `HostName` and `--ssh-host-prefix` kept the
+long name. Checked against the real `~/.ssh/config`, which held an old-style block for `test`:
+
+| Step | Result |
+| --- | --- |
+| `ssh -F <copy> coder-test` with only the `Host` line changed | `SSH_OK test`. The CLI resolves `%h`, which expands to `HostName` |
+| `workspace.openInOrca` on `test` | Old block replaced in place: `Host coder-test coder-orca.http_localhost_3000--admin--test`, `HostName` unchanged, still one marked block per workspace |
+| The terminal | `ssh coder-test`, prompt `coder@test:~$` |
+| `ssh coder-test` and `ssh coder-orca.http_localhost_3000--admin--test` | Both `SSH_OK test`, so a target imported under the long name keeps working |
+| `orca host list` | Still shows the imported targets under their old long names until Settings → SSH → Sync ~/.ssh/config is run |
+
+The same run found that `terminal.create` refused the id of a focused workspace that was not a
+local one (`selector_not_found`; the owner's two clicks at 07:44 failed this way). The
+terminal now goes to a local workspace from `workspace.list`.
+
+## Open in Orca adds or reuses a project (2026-12-22)
+
+With `coder-xyz` connected in Orca, and its Orca server listed by `orca host list`:
+
+| Step | Result |
+| --- | --- |
+| First click (the owner's) | `orca repo add --environment coder-xyz --path /home/coder --kind folder`; the sidebar shows project `coder` on `coder-xyz` |
+| Second click (`workspace.openInOrca` on `xyz`) | `{"project": {"name": "coder", "path": "/home/coder", "added": false}, "terminalId": null}`; `orca repo list --environment coder-xyz` still shows one project |
+| `coder-test` not connected | Not run; the panel hint asks to connect it once under Run on |
+
+That run used the home folder. Since then each Coder workspace gets its own folder and project,
+`coder-<workspace>` (owner's choice, because Orca names projects after their folder). Checked
+without a connected target: Open in Orca on `test` falls back to the terminal with the hint
+"connect coder-test once (Create workspace → Run on → Connect)". The add path on `coder-test`
+waits for the owner to connect it. The existing project `coder` on `coder-xyz` stays as it is.
+
+## Guided connect (2026-12-22)
+
+`workspace.openInOrca` on `test`, with `coder-test` not connected: no terminal, and
+`guide.step` was the connect step. Its wording is now "Open Settings → SSH hosts and click Connect
+next to coder-test. If coder-test is not listed, click Restore removed hosts… there first. Then
+press ⌘N and pick coder-test under Run on." (labels as in the Orca source; Ctrl+N on Linux and
+Windows). `target.state` answered `disconnected` with the same step. The wait-then-add path is
+covered by the panel tests; the live run on `coder-test` needs the owner's one Connect click.
+
+## Deleted workspaces and the full flow on xyz-v2 (2026-12-22)
+
+- The owner verified the whole flow from scratch on `xyz-v2`: guided connect, then the project
+  `coder-xyz-v2` at `/home/coder/coder-xyz-v2` with host chip `coder-xyz-v2`.
+- The owner deleted `test` and `xyz` in Coder. The panel's next list call removed exactly their two
+  marked blocks from `~/.ssh/config` after writing `~/.ssh/config.coder-orca.bak`. `diff` shows
+  only those two blocks gone and nothing else changed. `coder-xyz-v2` kept its block. Orca hosts
+  and projects were not touched.
+- `workspaces.list` now returns only `xyz-v2` (running), so the panel shows Open in Orca for it.
+
 ## Not tested
 
 - **The Coder panel and its token field.** The worker reads the token from plugin secrets,
