@@ -94,17 +94,94 @@ export function projectFolderName(workspace: string): string {
 }
 
 /**
- * Creates `$HOME/coder-<workspace>` in the Coder workspace if it is missing (`mkdir -p`, so a second
- * click changes nothing) and returns its absolute path.
+ * A folder inside the Coder workspace as the person typed it (`~`, `~/x`, or `/abs/x`), turned into
+ * text safe inside double quotes on the remote shell. Only letters, digits, `_`, `.`, `-` and `/`;
+ * no `..`, so nothing in it can expand or escape.
  */
-export async function ensureRemoteFolder(alias: string, workspace: string, run: Run = execFileText): Promise<string> {
-  const folder = projectFolderName(workspace)
-  const { stdout } = await run('ssh', [alias, `mkdir -p "$HOME/${folder}" && printf %s "$HOME/${folder}"`], baseEnv())
-  const path = stdout.trim()
-  if (!/^\/[\w./-]+$/.test(path) || path.includes('..') || !path.endsWith(`/${folder}`)) {
-    throw new Error(`The Coder workspace did not report its ${folder} folder.`)
+export function remoteShellPath(path: string): string {
+  const trimmed = path.trim().replace(/\/+$/, '') || '~'
+  if (!/^(~|~\/[\w./-]+|\/[\w./-]+)$/.test(trimmed) || trimmed.split('/').includes('..')) {
+    throw new Error('Use a folder like ~/myrepo or /home/coder/myrepo: letters, digits, _ . - and / only.')
   }
-  return path
+  return trimmed === '~' ? '$HOME' : trimmed.replace(/^~\//, '$HOME/')
+}
+
+/**
+ * The absolute path of `path` in the Coder workspace, or `missing` when it does not exist and
+ * `create` is false. With `create`, a missing folder is made with `mkdir -p`.
+ */
+export async function resolveRemoteFolder(
+  alias: string,
+  path: string,
+  create: boolean,
+  run: Run = execFileText
+): Promise<{ path: string } | { missing: true }> {
+  const shell = remoteShellPath(path)
+  const make = create ? `mkdir -p "$p" && cd "$p" && pwd -P` : 'echo __missing__'
+  const { stdout } = await run('ssh', [alias, `p="${shell}"; if [ -d "$p" ]; then cd "$p" && pwd -P; else ${make}; fi`], baseEnv())
+  const out = stdout.trim()
+  if (out === '__missing__') return { missing: true }
+  if (!/^\/[\w./-]+$/.test(out) || out.split('/').includes('..')) {
+    throw new Error(`The Coder workspace did not report the folder ${path}.`)
+  }
+  return { path: out }
+}
+
+export type FolderEntry = { name: string; git: boolean; branch?: string }
+export type FolderListing = { home: string; path: string; entries: FolderEntry[]; skipped: number }
+
+const NAME = /^[\w.-]+$/
+
+/** Parses the listing script's output: home, current folder, then `git|dir <name>` lines. */
+export function parseListing(stdout: string): FolderListing {
+  const [home = '', path = '', ...rest] = stdout.split('\n')
+  if (!/^\/[\w./-]*$/.test(home.trim()) || !/^\/[\w./-]*$/.test(path.trim())) {
+    throw new Error('The Coder workspace sent a folder listing the plugin could not read.')
+  }
+  const entries: FolderEntry[] = []
+  let skipped = 0
+  for (const line of rest) {
+    const match = /^(git|dir) ([^\t]+)(?:\t(.*))?$/.exec(line)
+    if (!match) continue
+    const name = match[2]
+    const branch = match[3] && /^[\w./-]+$/.test(match[3]) ? match[3] : undefined
+    if (name === '.' || name === '..' || name === '*' || name === '.*') continue
+    if (NAME.test(name)) entries.push(branch ? { name, git: match[1] === 'git', branch } : { name, git: match[1] === 'git' })
+    else skipped += 1
+  }
+  entries.sort((a, b) => Number(b.git) - Number(a.git) || a.name.localeCompare(b.name))
+  return { home: home.trim(), path: path.trim(), entries, skipped }
+}
+
+/**
+ * One read-only listing of the subfolders of `path` in the Coder workspace (at most 1000), with
+ * dot-folders only when `hidden`. A folder the remote user cannot open fails with its message.
+ */
+export async function browseRemote(alias: string, path: string, hidden: boolean, run: Run = execFileText): Promise<FolderListing> {
+  const shell = remoteShellPath(path)
+  const globs = hidden ? '*/ .*/' : '*/'
+  const script = `cd "${shell}" || exit 3; printf '%s\\n' "$HOME"; pwd -P; for d in ${globs}; do [ -d "$d" ] || continue; n="\${d%/}"; if [ -d "$n/.git" ]; then printf 'git %s\\t%s\\n' "$n" "$(sed -n 's#^ref: refs/heads/##p' "$n/.git/HEAD" 2>/dev/null)"; else echo "dir $n"; fi; done | head -1000`
+  try {
+    const { stdout } = await run('ssh', [alias, script], baseEnv())
+    return parseListing(stdout)
+  } catch (error) {
+    const text = error && typeof error === 'object' && 'stderr' in error ? String((error as { stderr: unknown }).stderr) : String(error)
+    if (/permission denied/i.test(text)) throw new Error(`Permission denied: ${path}`)
+    if (/no such file/i.test(text)) throw new Error(`No such folder: ${path}`)
+    throw new Error(`Could not list ${path} over SSH.`)
+  }
+}
+
+/** Creates `name` inside `parent` (only on the person's confirm) and returns its absolute path. */
+export async function createRemoteFolder(alias: string, parent: string, name: string, run: Run = execFileText): Promise<string> {
+  if (!NAME.test(name) || name === '.' || name === '..') {
+    throw new Error('Use a folder name with letters, digits, _ . and - only.')
+  }
+  const shell = remoteShellPath(parent)
+  const { stdout } = await run('ssh', [alias, `cd "${shell}" && mkdir -p -- "${name}" && cd -- "${name}" && pwd -P`], baseEnv())
+  const out = stdout.trim()
+  if (!/^\/[\w./-]+$/.test(out)) throw new Error(`The Coder workspace did not report the folder ${name}.`)
+  return out
 }
 
 /**

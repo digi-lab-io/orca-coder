@@ -22,6 +22,12 @@ export type OpenResult = {
   project: { name: string; path: string; added: boolean } | null
   /** Set when the SSH target is not ready in Orca: the one step to do; the panel then waits. */
   guide: { aliases: string[]; step: string } | null
+  /** Set before the first add for a workspace: the default folder and top-level folders to pick from. */
+  choose: { alias: string; suggested: string } | null
+  /** Set when the chosen folder does not exist: the panel asks before creating it. */
+  confirmCreate: string | null
+  /** The remembered remote folder (absolute) for this workspace. */
+  folder: string | null
 }
 
 export type DeploymentList = {
@@ -45,8 +51,14 @@ declare module 'orca' {
       input: { aliases: string[] }
       output: { kind: 'none' | 'disconnected' | 'no-server' | 'server'; step: string }
     }
+    'folder.list': {
+      input: { alias: string; path: string; hidden: boolean }
+      output: { home: string; path: string; entries: { name: string; git: boolean; branch?: string }[]; skipped: number }
+    }
+    'folder.create': { input: { alias: string; parent: string; name: string }; output: { path: string } }
+    'folder.forget': { input: { safeHost: string; workspaceId: string }; output: { ok: true } }
     'workspace.openInOrca': {
-      input: { safeHost: string; workspaceId: string }
+      input: { safeHost: string; workspaceId: string; folder?: string; create?: boolean }
       output: OpenResult
     }
   }

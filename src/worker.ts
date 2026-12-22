@@ -16,7 +16,10 @@ import { chooseAliases, hostBlock, hostNames, proxyCommand } from './ssh-block'
 import { removeGoneHosts, removeHostByAlias, sshConfigPath, stripHostBlocks, writeWorkspaceHost } from './ssh-file'
 import {
   connectTarget,
-  ensureRemoteFolder,
+  browseRemote,
+  createRemoteFolder,
+  projectFolderName,
+  resolveRemoteFolder,
   ensureRemoteProject,
   findOrcaHost,
   type OrcaHost,
@@ -100,6 +103,15 @@ export function connectStep(host: OrcaHost, alias: string, platform = process.pl
   // Create worktree shortcut (`workspace.create`, Mod+N).
   const create = platform === 'darwin' ? '⌘N' : 'Ctrl+N'
   return `Open Settings → SSH hosts and click Connect next to ${alias}. If ${alias} is not listed, click Restore removed hosts… there first. Then press ${create} and pick ${alias} under Run on.`
+}
+
+/** Remote folder per `<safeHost>/<workspaceId>`, as an absolute path in the Coder workspace. */
+async function readFolders(orca: OrcaWorkerApi): Promise<Record<string, string>> {
+  const value = await orca.storage.get('folders')
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const folders: Record<string, string> = {}
+  for (const [key, path] of Object.entries(value)) if (typeof path === 'string') folders[key] = path
+  return folders
 }
 
 const BUSY = new Set(['pending', 'starting'])
@@ -234,7 +246,36 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { kind: host.kind, step: connectStep(host, aliases[0] ?? '') }
   })
 
-  orca.panels.handle('workspace.openInOrca', async ({ safeHost, workspaceId }, context) => {
+  // The folder browser: only the plugin's own coder-<workspace> hosts, read-only except for the
+  // person's confirmed "New folder here".
+  const coderAlias = (alias: string) => {
+    if (!/^coder-[\w.-]+$/.test(alias)) throw new PluginError('invalid_params', 'Only coder-<workspace> hosts can be browsed.')
+    return alias
+  }
+  orca.panels.handle('folder.list', async ({ alias, path, hidden }) => {
+    try {
+      return await browseRemote(coderAlias(alias), path, hidden)
+    } catch (error) {
+      throw new PluginError('action_failed', errorMessage(error))
+    }
+  })
+  orca.panels.handle('folder.create', async ({ alias, parent, name }) => {
+    try {
+      return { path: await createRemoteFolder(coderAlias(alias), parent, name) }
+    } catch (error) {
+      throw new PluginError('action_failed', errorMessage(error))
+    }
+  })
+
+  orca.panels.handle('folder.forget', async ({ safeHost, workspaceId }) => {
+    const folders = await readFolders(orca)
+    delete folders[`${safeHost}/${workspaceId}`]
+    await orca.storage.set('folders', folders)
+    return { ok: true as const }
+  })
+
+  orca.panels.handle('workspace.openInOrca', async (request, context) => {
+    const { safeHost, workspaceId } = request
     const deployment = findDeployment(await readDeployments(orca), safeHost)
     const token = await requireToken(orca, safeHost)
     const progress = (phase: 'start' | 'download' | 'verify' | 'project') =>
@@ -291,11 +332,30 @@ export default function activate(orca: OrcaWorkerApi): void {
           written: false,
           writeError: errorMessage(error),
           project: null,
-          guide: null
+          guide: null,
+          choose: null,
+          confirmCreate: null,
+          folder: null
         }
       }
       const alias = written.aliases[0]
-      const done = { hostAlias: alias, block: written.block, configPath, written: true, writeError: null }
+      const none = { project: null, guide: null, choose: null, confirmCreate: null, folder: null }
+      const done = { hostAlias: alias, block: written.block, configPath, written: true, writeError: null, ...none }
+      // The remote folder: remembered per Coder workspace, else asked once (default ~/coder-<ws>).
+      const key = `${safeHost}/${workspaceId}`
+      const folders = await readFolders(orca)
+      let folder = folders[key] ?? null
+      if (request.folder !== undefined) {
+        const fallback = `~/${projectFolderName(workspace.name)}`
+        const wanted = request.folder.trim() || fallback
+        const resolved = await resolveRemoteFolder(alias, wanted, wanted === fallback || request.create === true)
+        if ('missing' in resolved) return { ...done, confirmCreate: wanted }
+        folder = resolved.path
+        await orca.storage.set('folders', { ...folders, [key]: folder })
+      }
+      if (!folder) {
+        return { ...done, choose: { alias, suggested: `~/${projectFolderName(workspace.name)}` } }
+      }
       let orcaHost = await findOrcaHost(written.aliases)
       if (orcaHost.kind === 'disconnected') {
         progress('project')
@@ -303,13 +363,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       if (orcaHost.kind !== 'server') {
         // No terminal while the person connects: the panel shows this step and polls target.state.
-        return { ...done, project: null, guide: { aliases: written.aliases, step: connectStep(orcaHost, alias) } }
+        return { ...done, folder, guide: { aliases: written.aliases, step: connectStep(orcaHost, alias) } }
       }
       progress('project')
-      const folder = await ensureRemoteFolder(alias, workspace.name)
       const project = await ensureRemoteProject(orcaHost.server, folder)
       orca.log(`${project.added ? 'Added' : 'Found'} project ${project.path} on ${orcaHost.name}.`)
-      return { ...done, project, guide: null }
+      return { ...done, folder, project }
     } catch (error) {
       throw fail(error, token)
     }

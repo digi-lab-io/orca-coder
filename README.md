@@ -16,13 +16,32 @@ Orca 1.4.316 or newer. Coder 2.29.0 or newer. macOS, Linux, and Windows.
 4. Click **Open in Orca** next to a workspace.
 
 **Open in Orca** starts the workspace if it is stopped and waits until it runs. It downloads
-the CLI the first time and writes the SSH host `coder-<workspace>`. Then it makes the Orca
-project `coder-<workspace>`:
+the CLI the first time and writes the SSH host `coder-<workspace>`. Then:
 
-1. If Orca has the SSH target connected and runs its server on it, the plugin creates the
-   folder `~/coder-<workspace>` in the Coder workspace (`mkdir -p`) and adds it as a folder
-   project, the same step as **+ project** with that host picked. If the project already
-   exists, it is reused; other projects on the host are never touched.
+1. The first time for a Coder workspace, the panel asks which folder in it to open, with a small
+   folder browser over SSH:
+   - **Open ~/coder-<workspace> (default)** in one click; the default is the only folder created
+     by itself (`mkdir -p`).
+   - **Folder to open** at the top: the folder **Open this folder** uses, as `~/…`.
+   - **‹ Back**, **Forward ›** (history, like a file manager) and a breadcrumb from your remote
+     home, each part a button, in one toolbar you can move through with the arrow keys.
+   - The subfolders of the current folder (one read-only listing per level): click a row, or
+     Tab to it and press Enter, to go into it; **.. (up)** goes up. Git repositories come first,
+     with their branch read from `.git/HEAD` (for example `myrepo  ⎇ main  ›`). Each row has a
+     small **Open** button to open that subfolder without going into it. A **Show hidden
+     folders** switch, a filter box for long lists (30 shown at a time). Folders with spaces or
+     unusual characters are left out and counted.
+   - **New folder here** asks for a name and creates it only when you click **Create folder**.
+   - **Type a path instead** (collapsed) for `~/…` or an absolute path; a typed folder that does
+     not exist is created only after you confirm.
+   - A slow listing shows a spinner; a failed one (for example "Permission denied") shows the
+     error with **Retry**. Everything is reachable with the keyboard.
+
+   Orca names the project after the folder's last part, so `~/myrepo` becomes the project
+   `myrepo`. The choice is remembered for that workspace; **Change folder** asks again. With
+   Orca connected to the host, the plugin adds that folder as a project (the same step as
+   **+ project**), or reuses the project Orca already has for exactly that folder. Other
+   projects on the host are never touched.
 2. If the target is not connected yet, the panel shows this step, with the exact host name:
    "Open Settings → SSH hosts and click Connect next to coder-test. If coder-test is not listed,
    click Restore removed hosts… there first. Then press ⌘N and pick coder-test under Run on."

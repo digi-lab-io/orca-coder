@@ -18,6 +18,8 @@ import {
   type PanelContext
 } from 'orca'
 
+import { browser, FolderBrowser, startBrowsing } from './folder-browser'
+export { LIST_CAP } from './folder-browser'
 import type { DeploymentInfo, OpenResult, WorkspaceInfo } from './protocol'
 
 const deployments = atom<DeploymentInfo[]>([])
@@ -34,6 +36,10 @@ const progress = atom('')
 const opened = atom<OpenResult | null>(null)
 /** The guided connect step shown while the panel waits for the SSH target in Orca. */
 const waiting = atom<{ workspaceId: string; step: string } | null>(null)
+/** A chosen folder that does not exist yet: asked before it is created. */
+const confirming = atom<{ workspace: WorkspaceInfo; folder: string } | null>(null)
+/** The workspace whose project the last open found or added, for "Change folder". */
+const lastOpened = atom<WorkspaceInfo | null>(null)
 const busy = atom(false)
 const version = atom('')
 const selected = atom('coder-remote.selected', '', { persist: 'plugin' })
@@ -164,19 +170,26 @@ function canOpen(status: string): boolean {
 /** How often and how long the panel checks whether the person has connected the target. */
 export const WAIT = { everyMs: 3000, forMs: 10 * 60 * 1000 }
 
-async function openInOrca(workspace: WorkspaceInfo): Promise<void> {
+async function openInOrca(workspace: WorkspaceInfo, choice: { folder?: string; create?: boolean } = {}): Promise<void> {
   const deployment = currentDeployment()
   if (!deployment) return
   let guide: OpenResult['guide'] = null
+  let choose = null as OpenResult['choose']
   await run('', async () => {
     set(opened, null)
     set(notice, '')
     set(waiting, null)
+    set(browser, null)
+    set(confirming, null)
+    set(lastOpened, null)
     const result = await plugin.request(
       'workspace.openInOrca',
-      { safeHost: deployment.safeHost, workspaceId: workspace.id },
+      { safeHost: deployment.safeHost, workspaceId: workspace.id, ...choice },
       { timeoutMs: 120000 }
     )
+    if (result.choose) choose = { ...result.choose }
+    if (result.confirmCreate) set(confirming, { workspace, folder: result.confirmCreate })
+    if (result.project) set(lastOpened, workspace)
     set(progress, '')
     set(opened, result)
     set(
@@ -192,6 +205,7 @@ async function openInOrca(workspace: WorkspaceInfo): Promise<void> {
     }
   })
   set(progress, '')
+  if (choose) await startBrowsing(workspace, choose.alias, choose.suggested)
   if (guide) await waitForConnect(workspace, guide)
 }
 
@@ -234,6 +248,15 @@ async function removeFromOrca(alias: string): Promise<void> {
     set(removals, { ...read(removals), [alias]: line })
     if (steps.every((step) => step.result !== 'failed')) set(goneHosts, read(goneHosts).filter((item) => item !== alias))
   })
+}
+
+async function changeFolder(workspace: WorkspaceInfo): Promise<void> {
+  const deployment = currentDeployment()
+  if (!deployment) return
+  await run('', async () => {
+    await plugin.request('folder.forget', { safeHost: deployment.safeHost, workspaceId: workspace.id })
+  })
+  await openInOrca(workspace)
 }
 
 function cancelWaiting(): void {
@@ -421,6 +444,52 @@ export default function Panel() {
           {`${alias}: ${line}`}
         </Text>
       ))}
+      {read(browser) ? (
+        <FolderBrowser
+          pending={pending}
+          onOpen={(folder) => {
+            const current = read(browser)
+            if (current) void openInOrca(current.workspace, { folder })
+          }}
+        />
+      ) : null}
+      {read(confirming) ? (
+        <Callout tone="warning" title={`${read(confirming)?.folder} does not exist`}>
+          <Stack gap="sm">
+            <Text>{`Create ${read(confirming)?.folder} in ${read(confirming)?.workspace.name} and open it?`}</Text>
+            <Row gap="xs">
+              <Button
+                disabled={pending}
+                onPress={() => {
+                  const current = read(confirming)
+                  if (current) void openInOrca(current.workspace, { folder: current.folder, create: true })
+                }}
+              >
+                Create and open
+              </Button>
+              <Button variant="ghost" disabled={pending} onPress={() => set(confirming, null)}>
+                Cancel
+              </Button>
+            </Row>
+          </Stack>
+        </Callout>
+      ) : null}
+      {read(lastOpened) && result?.project ? (
+        <Row gap="xs" align="center">
+          <Text muted size="xs">{`Folder: ${result.project.path}`}</Text>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={pending}
+            onPress={() => {
+              const workspace = read(lastOpened)
+              if (workspace) void changeFolder(workspace)
+            }}
+          >
+            Change folder
+          </Button>
+        </Row>
+      ) : null}
       {read(waiting) ? (
         <Callout tone="accent" title="One step in Orca">
           <Stack gap="sm">

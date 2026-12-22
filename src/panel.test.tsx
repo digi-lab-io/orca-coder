@@ -28,7 +28,10 @@ const openedResult: OpenResult = {
   written: true,
   writeError: null,
   project: { name: 'coder-dev', path: '/home/coder/coder-dev', added: true },
-  guide: null
+  guide: null,
+  choose: null,
+  confirmCreate: null,
+  folder: '/home/coder/coder-dev'
 }
 
 const signedIn = { ...signedOut, username: 'ada', signedIn: true }
@@ -272,5 +275,195 @@ test('Remove from Orca runs only on click and shows each step', async () => {
   )
   assert.equal(view.find({ text: /coder-rm is gone/ }), null)
   assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+function browsingHost(asked: unknown[], extra: Record<string, unknown> = {}) {
+  const tree: Record<string, { name: string; git: boolean; branch?: string }[]> = {
+    '/home/coder': [
+      { name: 'myrepo', git: true, branch: 'main' },
+      { name: 'wrk', git: false }
+    ],
+    '/home/coder/wrk': [{ name: 'api', git: true }],
+    '/home/coder/wrk/api': []
+  }
+  const lists: unknown[] = []
+  const host = mockHost({
+    requests: {
+      'state.get': () => ({ version: '9.9.9', deployments: [signedIn] }),
+      'workspaces.list': () => ({ gone: [], workspaces: [{ id: 'w1', name: 'dev', owner: 'ada', status: 'running' }] }),
+      'folder.list': (input) => {
+        lists.push(input)
+        const path = input.path === '~' ? '/home/coder' : input.path
+        if (path === '/root') throw new Error('Permission denied: /root')
+        const entries = tree[path] ?? []
+        return {
+          home: '/home/coder',
+          path,
+          entries: input.hidden ? [{ name: '.config', git: false }, ...entries] : entries,
+          skipped: 0
+        }
+      },
+      'folder.create': (input) => ({ path: `${input.parent}/${input.name}` }),
+      'workspace.openInOrca': (input) => {
+        asked.push(input)
+        if (input.folder === undefined) {
+          return { ...openedResult, project: null, folder: null, choose: { alias: 'coder-dev', suggested: '~/coder-dev' } }
+        }
+        const name = input.folder.split('/').pop() ?? ''
+        return { ...openedResult, folder: input.folder, project: { name, path: input.folder, added: true } }
+      },
+      ...extra
+    }
+  })
+  return { host, lists }
+}
+
+test('goes into folders, back and forward, and opens the current or a listed folder', async () => {
+  const asked: unknown[] = []
+  const { host, lists } = browsingHost(asked)
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Open in Orca' })
+  assert.equal(view.find({ text: 'Open ~/coder-dev (default)' }) !== null, true)
+  assert.equal(view.find({ text: 'Folder to open' }) !== null, true)
+  assert.equal(view.find({ text: '~' }) !== null, true)
+  assert.equal(view.find({ text: 'myrepo  ⎇ main  ›' }) !== null, true)
+  assert.match(view.find({ text: /Orca names the project after/ })?.text ?? '', /~\/myrepo becomes the project myrepo/)
+
+  await view.press({ text: 'wrk  ›' })
+  assert.deepEqual(lists.at(-1), { alias: 'coder-dev', path: '/home/coder/wrk', hidden: false })
+  assert.equal(view.find({ text: '~/wrk' }) !== null, true)
+  await view.press({ text: /^api / })
+  assert.equal(view.find({ text: 'No subfolders here.' }) !== null, true)
+  await view.press({ text: '.. (up)' })
+  await view.press({ text: '‹ Back' })
+  assert.deepEqual(lists.at(-1), { alias: 'coder-dev', path: '/home/coder/wrk/api', hidden: false })
+  await view.press({ text: '‹ Back' })
+  await view.press({ text: '‹ Back' })
+  assert.deepEqual(lists.at(-1), { alias: 'coder-dev', path: '/home/coder', hidden: false })
+  await view.press({ text: 'Forward ›' })
+  assert.deepEqual(lists.at(-1), { alias: 'coder-dev', path: '/home/coder/wrk', hidden: false })
+  await view.press({ text: '~' })
+  assert.deepEqual(lists.at(-1), { alias: 'coder-dev', path: '/home/coder', hidden: false })
+
+  await view.toggle({ label: 'Show hidden folders' })
+  assert.deepEqual(lists.at(-1), { alias: 'coder-dev', path: '/home/coder', hidden: true })
+  assert.equal(view.find({ text: '.config  ›' }) !== null, true)
+
+  const opens = view.findAll({ text: 'Open' })
+  assert.deepEqual(
+    opens.map((button) => [button.type, button.props.variant, button.props.size, button.props.tooltip]),
+    [
+      ['Button', 'outline', 'sm', 'Open ~'],
+      ['Button', 'outline', 'sm', 'Open .config'],
+      ['Button', 'outline', 'sm', 'Open myrepo'],
+      ['Button', 'outline', 'sm', 'Open wrk']
+    ]
+  )
+  assert.equal(view.findAll({ type: 'IconButton' }).length, 0)
+  await view.press(opens[2])
+  assert.deepEqual(asked.at(-1), { safeHost: 'dev.coder.com', workspaceId: 'w1', folder: '/home/coder/myrepo' })
+  assert.equal(view.find({ text: 'Added the project myrepo on coder-dev is in the Orca sidebar.' }) !== null, true)
+  assert.equal(view.find({ text: 'Folder to open' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('the Open next to Folder to open uses the path shown there', async () => {
+  const asked: unknown[] = []
+  const { host } = browsingHost(asked)
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Open in Orca' })
+  await view.press({ text: 'wrk  ›' })
+  const current = view.findAll({ text: 'Open' })[0]
+  assert.equal(current.props.tooltip, 'Open ~/wrk')
+  await view.press(current)
+  assert.deepEqual(asked.at(-1), { safeHost: 'dev.coder.com', workspaceId: 'w1', folder: '/home/coder/wrk' })
+  await view.unmount()
+})
+
+test('default button, new folder only on confirm, and Retry after an error', async () => {
+  const asked: unknown[] = []
+  const created: unknown[] = []
+  const { host } = browsingHost(asked, {
+    'folder.create': (input: { parent: string; name: string }) => {
+      created.push(input)
+      return { path: `${input.parent}/${input.name}` }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Open in Orca' })
+  await view.press({ text: 'New folder here' })
+  await view.type({ label: 'New folder in /home/coder' }, 'fresh', { replace: true })
+  assert.equal(created.length, 0)
+  await view.press({ text: 'Cancel' })
+  assert.equal(created.length, 0)
+  await view.press({ text: 'New folder here' })
+  await view.type({ label: 'New folder in /home/coder' }, 'fresh', { replace: true })
+  await view.press({ text: 'Create folder' })
+  assert.deepEqual(created, [{ alias: 'coder-dev', parent: '/home/coder', name: 'fresh' }])
+
+  await view.press({ text: 'Open ~/coder-dev (default)' })
+  assert.deepEqual(asked.at(-1), { safeHost: 'dev.coder.com', workspaceId: 'w1', folder: '~/coder-dev' })
+  await view.unmount()
+
+  let fail = true
+  const flaky = browsingHost([], {
+    'folder.list': () => {
+      if (fail) throw new Error('Could not list ~ over SSH.')
+      return { home: '/home/coder', path: '/home/coder', entries: [{ name: 'wrk', git: false }], skipped: 0 }
+    }
+  })
+  const again = await mount(panel, { host: flaky.host })
+  await again.press({ text: 'Open in Orca' })
+  assert.equal(again.find({ text: 'Could not list ~ over SSH.' }) !== null, true)
+  fail = false
+  await again.press({ text: 'Retry' })
+  assert.equal(again.find({ text: 'wrk  ›' }) !== null, true)
+  await again.unmount()
+})
+
+test('a long folder list gets a filter box and a cap', async () => {
+  const many = Array.from({ length: 45 }, (_, i) => ({ name: `dir${String(i).padStart(2, '0')}`, git: false }))
+  const { host } = browsingHost([], {
+    'folder.list': () => ({ home: '/home/coder', path: '/home/coder', entries: many, skipped: 0 })
+  })
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Open in Orca' })
+  assert.equal(panel.LIST_CAP, 30)
+  assert.equal(view.find({ text: 'dir29  ›' }) !== null, true)
+  assert.equal(view.find({ text: 'dir30  ›' }), null)
+  assert.equal(view.find({ text: '15 more; type in the filter to narrow the list.' }) !== null, true)
+  await view.type({ label: 'Filter folders' }, 'dir4', { replace: true })
+  assert.equal(view.find({ text: 'dir44  ›' }) !== null, true)
+  assert.equal(view.find({ text: 'dir00  ›' }), null)
+  await view.unmount()
+})
+
+test('Change folder forgets the remembered folder and asks again', async () => {
+  let forgot = 0
+  let remembered = true
+  const host = mockHost({
+    requests: {
+      'state.get': () => ({ version: '9.9.9', deployments: [signedIn] }),
+      'workspaces.list': () => ({ gone: [], workspaces: [{ id: 'w1', name: 'dev', owner: 'ada', status: 'running' }] }),
+      'folder.list': () => ({ home: '/home/coder', path: '/home/coder', entries: [], skipped: 0 }),
+      'folder.forget': () => {
+        forgot += 1
+        remembered = false
+        return { ok: true as const }
+      },
+      'workspace.openInOrca': () =>
+        remembered
+          ? openedResult
+          : { ...openedResult, project: null, folder: null, choose: { alias: 'coder-dev', suggested: '~/coder-dev' } }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Open in Orca' })
+  assert.equal(view.find({ text: 'Folder: /home/coder/coder-dev' }) !== null, true)
+  await view.press({ text: 'Change folder' })
+  assert.equal(forgot, 1)
+  assert.equal(view.find({ text: 'Open ~/coder-dev (default)' }) !== null, true)
   await view.unmount()
 })

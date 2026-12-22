@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "coder-remote",
   "name": "Coder",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Open a Coder workspace as an Orca project from the sidebar. The plugin downloads the CLI, starts the workspace, writes one SSH host and adds the project.",
   "author": {
     "name": "Digital Lab Austria GmbH"
