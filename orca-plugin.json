@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "coder-remote",
   "name": "Coder",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Open a Coder workspace as an Orca project from the sidebar. The plugin downloads the CLI, starts the workspace, writes one SSH host and adds the project.",
   "author": {
     "name": "Digital Lab Austria GmbH"
@@ -54,12 +54,12 @@
     },
     {
       "path": "assets/catalog/screenshot-folder.png",
-      "alt": "Folder browser for the workspace demo: default folder, folder to open with Open, Back and Forward, and New folder here.",
+      "alt": "Folder browser in ~/projects of workspace dev: api, billing and web as Git repos with branches, data and notes, each with Open.",
       "caption": "Pick the folder in the workspace that becomes the project."
     },
     {
       "path": "assets/catalog/screenshot-connect.png",
-      "alt": "Connect step for the workspace demo: Settings, SSH hosts, Connect next to coder-demo. The panel then continues by itself.",
+      "alt": "Connect step for workspace dev: Settings, SSH hosts, Connect next to coder-dev, then ⌘N. The panel waits and continues by itself.",
       "caption": "Connect the workspace once; the project then opens by itself."
     }
   ]

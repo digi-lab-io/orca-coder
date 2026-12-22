@@ -467,3 +467,43 @@ test('Change folder forgets the remembered folder and asks again', async () => {
   assert.equal(view.find({ text: 'Open ~/coder-dev (default)' }) !== null, true)
   await view.unmount()
 })
+
+test('a reloaded panel resumes waiting for the connect and reopens the folder browser', async () => {
+  const step = 'Open Settings → SSH hosts and click Connect next to coder-dev.'
+  const listed: unknown[] = []
+  const host = mockHost({
+    requests: {
+      'state.get': () => ({ version: '9.9.9', deployments: [signedIn] }),
+      'workspaces.list': () => ({ gone: [], workspaces: [{ id: 'w1', name: 'dev', owner: 'ada', status: 'running' }] }),
+      'target.state': () => ({ kind: 'disconnected' as const, step }),
+      'folder.list': (input) => {
+        listed.push(input)
+        return { home: '/home/coder', path: '/home/coder/projects', entries: [{ name: 'api', git: true, branch: 'main' }], skipped: 0 }
+      }
+    }
+  })
+  const dev = { id: 'w1', name: 'dev', owner: 'ada', status: 'running' }
+  const view = await mount(panel, {
+    host,
+    persisted: {
+      plugin: {
+        'coder-remote.waiting': { workspace: dev, aliases: ['coder-dev'], step },
+        'coder-remote.browser': {
+          workspace: dev, alias: 'coder-dev', suggested: '~/coder-dev', home: '/home/coder', path: '/home/coder/projects',
+          entries: [], skipped: 0, hidden: false, filter: '', loading: true, error: '', newName: null,
+          advanced: '~/coder-dev', back: ['/home/coder'], forward: []
+        }
+      }
+    }
+  })
+  for (let i = 0; i < 50 && view.find({ text: 'api  ⎇ main  ›' }) === null; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await view.rerender()
+  }
+  assert.equal(view.find({ text: step }) !== null, true)
+  assert.deepEqual(listed[0], { alias: 'coder-dev', path: '/home/coder/projects', hidden: false })
+  assert.equal(view.find({ text: '~/projects' }) !== null, true)
+  assert.equal(view.find({ text: '‹ Back' })?.props.disabled, false)
+  await view.press({ text: 'Cancel' })
+  await view.unmount()
+})

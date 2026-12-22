@@ -47,7 +47,8 @@ the CLI the first time and writes the SSH host `coder-<workspace>`. Then:
    click Restore removed hosts… there first. Then press ⌘N and pick coder-test under Run on."
    (Ctrl+N on Linux and Windows.) It checks every 3 seconds, for up to 10 minutes, and continues
    by itself as soon as the target is connected. **Cancel** stops waiting. The timeout message
-   repeats the step.
+   repeats the step. If the panel reloads meanwhile, it keeps waiting, and an open folder
+   browser comes back at the same folder.
 3. The project shows up in the sidebar with a short success line in the panel. The plugin
    cannot switch the window to it; click it in the sidebar.
 

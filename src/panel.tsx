@@ -18,7 +18,7 @@ import {
   type PanelContext
 } from 'orca'
 
-import { browser, FolderBrowser, startBrowsing } from './folder-browser'
+import { browser, FolderBrowser, go, startBrowsing } from './folder-browser'
 export { LIST_CAP } from './folder-browser'
 import type { DeploymentInfo, OpenResult, WorkspaceInfo } from './protocol'
 
@@ -35,7 +35,9 @@ const notice = atom('')
 const progress = atom('')
 const opened = atom<OpenResult | null>(null)
 /** The guided connect step shown while the panel waits for the SSH target in Orca. */
-const waiting = atom<{ workspaceId: string; step: string } | null>(null)
+type Waiting = { workspace: WorkspaceInfo; aliases: string[]; step: string }
+/** Persisted so a reloaded panel keeps waiting and still finishes the open by itself. */
+const waiting = atom<Waiting | null>('coder-remote.waiting', null, { persist: 'plugin' })
 /** A chosen folder that does not exist yet: asked before it is created. */
 const confirming = atom<{ workspace: WorkspaceInfo; folder: string } | null>(null)
 /** The workspace whose project the last open found or added, for "Change folder". */
@@ -210,20 +212,30 @@ async function openInOrca(workspace: WorkspaceInfo, choice: { folder?: string; c
 }
 
 /** Shows the one step, checks the target every few seconds, and finishes the open once it is ready. */
+/** Aborts when the panel closes, so no wait loop outlives it. */
+let panelSignal: AbortSignal | null = null
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+  })
+}
+
 async function waitForConnect(workspace: WorkspaceInfo, guide: NonNullable<OpenResult['guide']>): Promise<void> {
-  const ticket = { workspaceId: workspace.id, step: guide.step }
-  set(waiting, ticket)
+  const signal = panelSignal
+  set(waiting, { workspace, aliases: guide.aliases, step: guide.step })
   const until = Date.now() + WAIT.forMs
-  while (read(waiting) === ticket || read(waiting)?.workspaceId === workspace.id) {
+  while (read(waiting)?.workspace.id === workspace.id && !signal?.aborted) {
     try {
       const state = await plugin.request('target.state', { aliases: guide.aliases })
-      if (read(waiting)?.workspaceId !== workspace.id) return
+      if (read(waiting)?.workspace.id !== workspace.id) return
       if (state.kind === 'server') {
         set(waiting, null)
         await openInOrca(workspace)
         return
       }
-      set(waiting, { workspaceId: workspace.id, step: state.step })
+      set(waiting, { workspace, aliases: guide.aliases, step: state.step })
     } catch {
       // A failed check is retried on the next tick.
     }
@@ -235,7 +247,7 @@ async function waitForConnect(workspace: WorkspaceInfo, guide: NonNullable<OpenR
       )
       return
     }
-    await new Promise((resolve) => setTimeout(resolve, WAIT.everyMs))
+    await pause(WAIT.everyMs)
   }
 }
 
@@ -317,7 +329,13 @@ function watchList(ctx: PanelContext): void {
 }
 
 export function setup(ctx: PanelContext): void {
+  panelSignal = ctx.signal
   watchList(ctx)
+  // A reload while waiting for the connect or browsing folders picks up where it was.
+  const pending = read(waiting)
+  if (pending) void waitForConnect(pending.workspace, { aliases: pending.aliases, step: pending.step })
+  const browsing = read(browser)
+  if (browsing) void go(browsing.path, 'stay')
   ctx.subscriptions.push(
     plugin.on('open.progress', (payload) => {
       set(progress, PROGRESS[payload.phase])

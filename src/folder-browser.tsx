@@ -42,7 +42,8 @@ export type Browser = {
   forward: string[]
 }
 
-export const browser = atom<Browser | null>(null)
+/** Persisted so a reloaded panel reopens the browser at the same folder, with its history. */
+export const browser = atom<Browser | null>('coder-remote.browser', null, { persist: 'plugin' })
 
 function update(patch: Partial<Browser>): void {
   const current = read(browser)
