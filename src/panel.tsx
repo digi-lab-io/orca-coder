@@ -18,7 +18,7 @@ import {
   type PanelContext
 } from 'orca'
 
-import type { DeploymentInfo, SshRegistration, WorkspaceInfo } from './protocol'
+import type { DeploymentInfo, OpenResult, WorkspaceInfo } from './protocol'
 
 const deployments = atom<DeploymentInfo[]>([])
 const workspaces = atom<WorkspaceInfo[]>([])
@@ -27,7 +27,7 @@ const token = atom('')
 const errorText = atom('')
 const notice = atom('')
 const progress = atom('')
-const registration = atom<SshRegistration | null>(null)
+const opened = atom<OpenResult | null>(null)
 const busy = atom(false)
 const selected = atom('coder-remote.selected', '', { persist: 'plugin' })
 
@@ -90,7 +90,7 @@ async function addDeployment(): Promise<void> {
     if (added) selectDeployment(added.safeHost)
     set(url, '')
     set(workspaces, [])
-    set(registration, null)
+    set(opened, null)
   })
 }
 
@@ -123,7 +123,7 @@ async function signOut(): Promise<void> {
     const result = await plugin.request('session.forget', { safeHost: deployment.safeHost }, { timeoutMs: 120000 })
     set(deployments, result.deployments)
     set(workspaces, [])
-    set(registration, null)
+    set(opened, null)
     set(notice, result.warning ?? 'Signed out.')
   })
 }
@@ -136,7 +136,7 @@ async function removeDeployment(): Promise<void> {
     set(deployments, result.deployments)
     selectDeployment(result.deployments[0]?.safeHost ?? '')
     set(workspaces, [])
-    set(registration, null)
+    set(opened, null)
     set(notice, result.warning ?? 'Deployment removed.')
     if (result.deployments[0]?.signedIn) await loadWorkspaces(result.deployments[0].safeHost)
   })
@@ -148,45 +148,34 @@ async function refresh(): Promise<void> {
   })
 }
 
-function canStart(status: string): boolean {
-  return status === 'stopped' || status === 'failed' || status === 'canceled' || status === 'cancelled'
+function canOpen(status: string): boolean {
+  return ['running', 'stopped', 'starting', 'pending', 'failed', 'canceled', 'cancelled'].includes(status)
 }
 
-async function start(workspaceId: string): Promise<void> {
+async function openInOrca(workspace: WorkspaceInfo): Promise<void> {
   const deployment = currentDeployment()
   if (!deployment) return
   await run('', async () => {
+    set(opened, null)
+    set(notice, '')
     const result = await plugin.request(
-      'workspace.start',
-      { safeHost: deployment.safeHost, workspaceId },
+      'workspace.openInOrca',
+      { safeHost: deployment.safeHost, workspaceId: workspace.id },
       { timeoutMs: 120000 }
     )
+    set(progress, '')
+    set(opened, result)
     set(
       workspaces,
-      read(workspaces).map((item) => (item.id === workspaceId ? { ...item, status: result.status } : item))
+      read(workspaces).map((item) => (item.id === workspace.id ? { ...item, status: 'running' } : item))
     )
-    set(notice, `Workspace is ${result.status}.`)
+    set(notice, result.terminalId ? `Opened ${workspace.name} in a terminal.` : '')
   })
-}
-
-async function register(workspaceId: string): Promise<void> {
-  const deployment = currentDeployment()
-  if (!deployment) return
-  await run('', async () => {
-    set(progress, '')
-    const result = await plugin.request(
-      'ssh.register',
-      { safeHost: deployment.safeHost, workspaceId },
-      { timeoutMs: 120000 }
-    )
-    set(registration, result)
-    set(progress, '')
-    set(notice, result.written ? `Wrote ${result.hostAlias}.` : 'The host block is ready to save.')
-  })
+  set(progress, '')
 }
 
 async function saveBlock(): Promise<void> {
-  const current = read(registration)
+  const current = read(opened)
   if (!current) return
   await run('', async () => {
     const result = await files.saveAs({
@@ -198,10 +187,17 @@ async function saveBlock(): Promise<void> {
   })
 }
 
+const PROGRESS = {
+  start: 'Starting the workspace.',
+  download: 'Downloading the Coder CLI.',
+  verify: 'Checking the CLI signature.',
+  terminal: 'Opening a terminal.'
+} as const
+
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(
-    plugin.on('binary.progress', (payload) => {
-      set(progress, payload.phase === 'download' ? 'Downloading the Coder CLI.' : 'Checking the CLI signature.')
+    plugin.on('open.progress', (payload) => {
+      set(progress, PROGRESS[payload.phase])
     })
   )
   void load().catch((error: unknown) => set(errorText, messageOf(error)))
@@ -215,13 +211,13 @@ export default function Panel() {
   const failure = read(errorText)
   const info = read(notice)
   const downloading = read(progress)
-  const registered = read(registration)
+  const result = read(opened)
 
   return (
     <Stack gap="md">
       <Heading>Coder</Heading>
       <Text muted size="sm">
-        Add a deployment, sign in, and register one running workspace as an SSH host. You do not install the Coder CLI.
+        Add a deployment, sign in, and open a workspace in an Orca terminal. You do not install the Coder CLI.
         Creating a workspace from a template is not in this version.
       </Text>
       <Input
@@ -243,7 +239,7 @@ export default function Panel() {
           disabled={pending}
           onChange={(value) => {
             selectDeployment(value)
-            set(registration, null)
+            set(opened, null)
             set(workspaces, [])
             const next = items.find((item) => item.safeHost === value)
             if (next?.signedIn) void run('', () => loadWorkspaces(next.safeHost))
@@ -289,18 +285,11 @@ export default function Panel() {
                   {workspace.owner} · {workspace.status}
                 </Text>
               </Stack>
-              <Row gap="xs">
-                {canStart(workspace.status) ? (
-                  <Button variant="outline" disabled={pending} onPress={() => void start(workspace.id)}>
-                    Start {workspace.name}
-                  </Button>
-                ) : null}
-                {workspace.status === 'running' ? (
-                  <Button disabled={pending} onPress={() => void register(workspace.id)}>
-                    Register {workspace.name}
-                  </Button>
-                ) : null}
-              </Row>
+              {canOpen(workspace.status) ? (
+                <Button disabled={pending} onPress={() => void openInOrca(workspace)}>
+                  Open in Orca
+                </Button>
+              ) : null}
             </Row>
           ))}
         </Stack>
@@ -317,19 +306,20 @@ export default function Panel() {
           {failure}
         </Callout>
       ) : null}
-      {registered ? (
+      {result?.written ? (
+        <Text muted size="xs">
+          Advanced: SSH host {result.hostAlias} in {result.configPath}
+        </Text>
+      ) : null}
+      {result && !result.written ? (
         <Stack gap="sm">
-          <Callout tone={registered.written ? 'success' : 'warning'} title={registered.hostAlias}>
-            {registered.written
-              ? registered.steps
-              : `Could not write ${registered.configPath}: ${registered.writeError ?? 'unknown error'}. Paste the host block into that file, then ${registered.steps}`}
+          <Callout tone="warning" title="Could not write the SSH config">
+            {`${result.configPath}: ${result.writeError ?? 'unknown error'}. Save this host block into that file, then click Open in Orca again.`}
           </Callout>
-          <CodeView code={registered.block} label="SSH host block" wrap maxHeight="md" />
-          {registered.written ? null : (
-            <Button disabled={pending} onPress={() => void saveBlock()}>
-              Save host block
-            </Button>
-          )}
+          <CodeView code={result.block} label="SSH host block" wrap maxHeight="md" />
+          <Button disabled={pending} onPress={() => void saveBlock()}>
+            Save host block
+          </Button>
         </Stack>
       ) : null}
     </Stack>

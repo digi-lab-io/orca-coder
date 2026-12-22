@@ -2,15 +2,15 @@
   "manifestVersion": 2,
   "id": "coder-remote",
   "name": "Coder",
-  "version": "0.1.0",
-  "description": "Open a Coder workspace from the sidebar. The plugin downloads the CLI, starts the workspace, and registers one SSH host.",
+  "version": "0.1.1",
+  "description": "Open a Coder workspace in an Orca terminal from the sidebar. The plugin downloads the CLI, starts the workspace, and writes one SSH host.",
   "author": {
     "name": "Digital Lab Austria GmbH"
   },
   "license": "Apache-2.0",
   "repository": "https://github.com/digi-lab-io/orca-coder",
   "engines": {
-    "orca": ">=1.4.247"
+    "orca": ">=1.4.316"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -32,6 +32,15 @@
     },
     {
       "kind": "secrets:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "terminal:send"
     }
   ]
 }

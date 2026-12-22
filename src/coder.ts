@@ -93,13 +93,14 @@ async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-/** POST a start build, then poll for about 30 seconds. Returns the status at the end. */
+/** POST a start build, then poll every 2 seconds, `attempts` times. Returns the status at the end. */
 export async function startWorkspace(
   origin: string,
   token: string,
   workspaceId: string,
   signal: AbortSignal | undefined,
-  fetchImpl?: FetchLike
+  fetchImpl?: FetchLike,
+  attempts = 15
 ): Promise<string> {
   const current = await fetchWorkspace(origin, token, workspaceId, signal, fetchImpl)
   if (current.status === 'running') return current.status
@@ -113,7 +114,7 @@ export async function startWorkspace(
     fetchImpl
   })
   let status = 'starting'
-  for (let attempt = 0; attempt < 15; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     await sleep(2000, signal)
     status = (await fetchWorkspace(origin, token, workspaceId, signal, fetchImpl)).status
     if (status === 'running' || status === 'stopped' || status === 'failed' || status === 'canceled' || status === 'cancelled') {

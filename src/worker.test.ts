@@ -37,7 +37,7 @@ test('session.check refuses before any network call when no secret is stored', a
     const worker = await mountWorker(main, { host })
     await assert.rejects(() => worker.request('session.check', { safeHost: 'dev.coder.com' }), /Sign in/)
     await assert.rejects(
-      () => worker.request('ssh.register', { safeHost: 'dev.coder.com', workspaceId: 'w1' }),
+      () => worker.request('workspace.openInOrca', { safeHost: 'dev.coder.com', workspaceId: 'w1' }),
       /Sign in/
     )
     assert.equal(calls, 0)
@@ -149,6 +149,64 @@ test('deployment.remove deletes the secret and the marked host block', async () 
     assert.equal(written.includes('Host kept'), true)
     assert.equal(written.includes('pasted-token'), false)
     assert.equal(calls, 0)
+    await worker.deactivate()
+  } finally {
+    restore()
+  }
+})
+
+const signedInHost = (results: Record<string, unknown>) =>
+  mockHost({
+    storage: { deployments: [{ ...deployment, username: 'ada' }] },
+    secrets: { 'session:dev.coder.com': 'pasted-token' },
+    results
+  })
+
+test('workspace.openInOrca needs an Orca workspace for the terminal before it calls Coder', async () => {
+  let calls = 0
+  const restore = installFetch(async () => {
+    calls += 1
+    throw new Error('network')
+  })
+  try {
+    const host = signedInHost({
+      'workspace.readContext': null,
+      'workspace.list': { workspaces: [], truncated: false }
+    })
+    const worker = await mountWorker(main, { host })
+    await assert.rejects(
+      () => worker.request('workspace.openInOrca', { safeHost: 'dev.coder.com', workspaceId: 'w1' }),
+      /Open any workspace in Orca first/
+    )
+    assert.equal(calls, 0)
+    assert.deepEqual(host.callsOf('terminal.create'), [])
+    await worker.deactivate()
+  } finally {
+    restore()
+  }
+})
+
+test('workspace.openInOrca starts a stopped workspace and opens no terminal when it does not come up', async () => {
+  const seen: string[] = []
+  let gets = 0
+  const workspace = (status: string) =>
+    Response.json({ id: 'w1', name: 'dev', owner_name: 'ada', latest_build: { status, template_version_id: 'tv1' } })
+  const restore = installFetch(async (input, init) => {
+    const method = init?.method ?? 'GET'
+    seen.push(`${method} ${new URL(String(input)).pathname}`)
+    if (method === 'POST') return Response.json({ id: 'b1' }, { status: 201 })
+    gets += 1
+    return workspace(gets <= 2 ? 'stopped' : 'failed')
+  })
+  try {
+    const host = signedInHost({ 'workspace.readContext': { workspaceId: 'orca-ws', branch: 'main', displayName: 'x', terminals: [] } })
+    const worker = await mountWorker(main, { host })
+    await assert.rejects(
+      () => worker.request('workspace.openInOrca', { safeHost: 'dev.coder.com', workspaceId: 'w1' }),
+      /The workspace is failed/
+    )
+    assert.equal(seen.includes('POST /api/v2/workspaces/w1/builds'), true)
+    assert.deepEqual(host.callsOf('terminal.create'), [])
     await worker.deactivate()
   } finally {
     restore()

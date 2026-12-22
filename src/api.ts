@@ -1,6 +1,6 @@
 import { PluginError, redact } from './errors'
 
-export const USER_AGENT = 'orca-coder-remote/0.1.0'
+export const USER_AGENT = 'orca-coder-remote/0.1.1'
 
 export type FetchLike = typeof fetch
 

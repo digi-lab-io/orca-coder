@@ -12,14 +12,14 @@ export type WorkspaceInfo = {
   status: string
 }
 
-export type SshRegistration = {
+export type OpenResult = {
   hostAlias: string
   block: string
   configPath: string
   written: boolean
   writeError: string | null
-  steps: string
-  hostMethod: string | null
+  /** The Orca terminal running `ssh <hostAlias>`; null when the SSH config could not be written. */
+  terminalId: string | null
 }
 
 export type DeploymentList = {
@@ -35,16 +35,12 @@ declare module 'orca' {
     'session.check': { input: { safeHost: string }; output: { username: string } }
     'session.forget': { input: { safeHost: string }; output: DeploymentList }
     'workspaces.list': { input: { safeHost: string }; output: { workspaces: WorkspaceInfo[] } }
-    'workspace.start': {
+    'workspace.openInOrca': {
       input: { safeHost: string; workspaceId: string }
-      output: { status: string }
-    }
-    'ssh.register': {
-      input: { safeHost: string; workspaceId: string }
-      output: SshRegistration
+      output: OpenResult
     }
   }
   interface PluginPanelEvents {
-    'binary.progress': { safeHost: string; phase: 'download' | 'verify' }
+    'open.progress': { safeHost: string; phase: 'start' | 'download' | 'verify' | 'terminal' }
   }
 }

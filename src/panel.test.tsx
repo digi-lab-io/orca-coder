@@ -1,7 +1,7 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 
 import * as panel from './panel'
-import type { DeploymentInfo, SshRegistration } from './protocol'
+import type { DeploymentInfo, OpenResult } from './protocol'
 
 const signedOut: DeploymentInfo = {
   url: 'https://dev.coder.com',
@@ -17,7 +17,7 @@ const otherDeployment: DeploymentInfo = {
   signedIn: false
 }
 
-const registered: SshRegistration = {
+const openedResult: OpenResult = {
   hostAlias: 'coder-orca.dev.coder.com--ada--dev',
   block: [
     'Host coder-orca.dev.coder.com--ada--dev',
@@ -26,10 +26,10 @@ const registered: SshRegistration = {
   configPath: '/tmp/ssh-config',
   written: true,
   writeError: null,
-  steps:
-    'Open Settings → SSH and click Sync ~/.ssh/config (or Add all). If the host is still missing, click Add Target, open the OpenSSH config picker, choose coder-orca.dev.coder.com--ada--dev, then click Save.',
-  hostMethod: null
+  terminalId: 't1'
 }
+
+const signedIn = { ...signedOut, username: 'ada', signedIn: true }
 
 test('starts with a deployment url and no template action', async () => {
   const host = mockHost({ requests: { 'state.get': { deployments: [] } } })
@@ -78,28 +78,51 @@ test('clears the token when another deployment is selected', async () => {
   await view.unmount()
 })
 
-test('shows the SSH host block and the Settings clicks', async () => {
+test('one Open in Orca button per workspace, SSH only as a small advanced line', async () => {
   const host = mockHost({
     requests: {
-      'state.get': () => ({
-        deployments: [{ ...signedOut, username: 'ada', signedIn: true }]
-      }),
+      'state.get': () => ({ deployments: [signedIn] }),
       'workspaces.list': () => ({
-        workspaces: [{ id: 'w1', name: 'dev', owner: 'ada', status: 'running' }]
+        workspaces: [
+          { id: 'w1', name: 'dev', owner: 'ada', status: 'stopped' },
+          { id: 'w2', name: 'old', owner: 'ada', status: 'deleting' }
+        ]
       }),
-      'ssh.register': () => registered
+      'workspace.openInOrca': () => openedResult
     }
   })
   const view = await mount(panel, { host })
-  assert.equal(view.find({ text: 'dev' }) !== null, true)
-  await view.press({ text: 'Register dev' })
+  assert.equal(view.findAll({ text: 'Open in Orca' }).length, 1)
+  assert.equal(view.find({ text: /^Register|^Start/ }), null)
+  await view.press({ text: 'Open in Orca' })
+  assert.deepEqual(view.host.callsOf('plugin.request').at(-1), {
+    name: 'workspace.openInOrca',
+    input: { safeHost: 'dev.coder.com', workspaceId: 'w1' },
+    timeoutMs: 120000
+  })
+  assert.equal(view.find({ text: 'Opened dev in a terminal.' }) !== null, true)
+  assert.match(view.find({ text: /^Advanced:/ })?.text ?? '', /coder-orca\.dev\.coder\.com--ada--dev/)
+  assert.equal(view.find({ type: 'CodeView' }), null)
+  assert.equal(view.find({ type: 'Callout' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('shows the host block to save when the SSH config cannot be written', async () => {
+  const host = mockHost({
+    requests: {
+      'state.get': () => ({ deployments: [signedIn] }),
+      'workspaces.list': () => ({ workspaces: [{ id: 'w1', name: 'dev', owner: 'ada', status: 'running' }] }),
+      'workspace.openInOrca': () => ({ ...openedResult, written: false, writeError: 'EACCES', terminalId: null })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Open in Orca' })
   const block = view.find({ type: 'CodeView' })
-  assert.match(String(block?.props.code), /Host coder-orca\.dev\.coder\.com--ada--dev/)
   assert.match(String(block?.props.code), /ssh --stdio --usage-app=orca --disable-autostart/)
-  assert.equal(String(block?.props.code).includes('*'), false)
   assert.equal(String(block?.props.code).includes('pasted-token'), false)
-  assert.match(view.find({ type: 'Callout' })?.text ?? '', /Settings → SSH/)
-  assert.match(view.find({ type: 'Callout' })?.text ?? '', /Sync ~\/\.ssh\/config/)
+  assert.match(view.find({ type: 'Callout' })?.text ?? '', /EACCES/)
+  assert.equal(view.find({ text: 'Save host block' }) !== null, true)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

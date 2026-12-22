@@ -1,24 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
   <title id="title">Coder</title>
-  <desc id="desc">An Orca plugin that signs you in, downloads the Coder CLI, and registers one SSH host.</desc>
+  <desc id="desc">An Orca plugin that signs you in, starts a Coder workspace, and opens it in an Orca terminal. A shell, not a remote project.</desc>
   <rect width="1200" height="420" rx="28" fill="#0B0D10"/>
   <g id="title-block">
     <rect x="64" y="68" width="14" height="14" fill="#9DB4C8"/>
     <text x="90" y="81" fill="#7D868E" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="18">Orca plugin</text>
     <text x="64" y="168" fill="#E4E7EB" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="84" font-weight="650">Coder</text>
     <rect x="338" y="96" width="28" height="28" fill="#9DB4C8"/>
-    <text x="64" y="230" fill="#E4E7EB" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="26">Sign in from the sidebar.</text>
-    <text x="64" y="268" fill="#A7B0B8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="26">The plugin downloads the CLI</text>
-    <text x="64" y="306" fill="#A7B0B8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="26">and registers one SSH host.</text>
+    <text x="64" y="230" fill="#E4E7EB" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="26">Open a workspace in Orca.</text>
+    <text x="64" y="268" fill="#A7B0B8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="26">One click starts it, gets the CLI,</text>
+    <text x="64" y="306" fill="#A7B0B8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="26">and opens a terminal in it.</text>
     <text x="64" y="364" fill="#7D868E" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">macOS · Linux · Windows</text>
   </g>
-  <g id="host-specimen">
+  <g id="terminal-specimen">
     <rect x="668" y="56" width="468" height="308" rx="18" fill="#15191D"/>
     <rect x="692" y="80" width="12" height="12" fill="#9DB4C8"/>
-    <text x="716" y="92" fill="#7D868E" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">written host</text>
-    <text x="692" y="156" fill="#E4E7EB" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">Host coder-orca.dev--ada--dev</text>
-    <text x="692" y="196" fill="#A7B0B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">ProxyCommand "coder" ssh --stdio</text>
-    <text x="692" y="236" fill="#A7B0B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">StrictHostKeyChecking no</text>
-    <text x="692" y="312" fill="#9DB4C8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="18">One name. No wildcard.</text>
+    <text x="716" y="92" fill="#7D868E" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">Orca terminal · Coder: dev</text>
+    <text x="692" y="156" fill="#A7B0B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">$ ssh coder-orca.dev--ada--dev</text>
+    <text x="692" y="196" fill="#E4E7EB" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">coder@dev:~$</text>
+    <rect x="852" y="180" width="11" height="20" fill="#9DB4C8"/>
+    <text x="692" y="312" fill="#9DB4C8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="18">A shell in the workspace.</text>
+    <text x="692" y="338" fill="#7D868E" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="18">Not a remote project.</text>
   </g>
 </svg>

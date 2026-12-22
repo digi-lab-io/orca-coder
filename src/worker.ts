@@ -8,7 +8,6 @@ import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 
 import { ensureCli, loginCli, logoutCli } from './cli'
 import { fetchCurrentUser, fetchWorkspace, fetchWorkspaces, startWorkspace } from './coder'
-import { hostMethodNote, sshSteps } from './copy'
 import { errorMessage, PluginError, redact } from './errors'
 import { deploymentPaths, pluginDataDir, pluginRootFrom } from './locations'
 import { binaryName } from './platform'
@@ -18,8 +17,6 @@ import { sshConfigPath, stripHostBlocks, writeHostBlock } from './ssh-file'
 import { parseDeployment } from './url'
 
 type Deployment = { url: string; safeHost: string; username: string }
-
-const HOST_METHODS = ['ssh.addTarget', 'ssh.import', 'ssh.add', 'host.add'] as const
 
 function deploymentsFrom(value: unknown): Deployment[] {
   if (!Array.isArray(value)) return []
@@ -80,19 +77,30 @@ async function requireToken(orca: OrcaWorkerApi, safeHost: string): Promise<stri
   return token
 }
 
-function detectHostMethod(orca: OrcaWorkerApi): string | null {
-  for (const name of HOST_METHODS) {
-    try {
-      if (orca.host.has(name)) return name
-    } catch {
-      // Names only. The authoring guide has no parameters for these methods, so they are not called.
-    }
-  }
-  return null
-}
-
 function publicWorkspace(workspace: { id: string; name: string; owner: string; status: string }): WorkspaceInfo {
   return { id: workspace.id, name: workspace.name, owner: workspace.owner, status: workspace.status }
+}
+
+const BUSY = new Set(['pending', 'starting'])
+
+async function waitRunning(origin: string, token: string, workspaceId: string, signal?: AbortSignal): Promise<string> {
+  let status = 'starting'
+  for (let attempt = 0; attempt < 40 && BUSY.has(status); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+    if (signal?.aborted) throw new PluginError('action_failed', 'Cancelled.')
+    status = (await fetchWorkspace(origin, token, workspaceId, signal)).status
+  }
+  return status
+}
+
+/** The Orca workspace the terminal opens in: the focused one, else the first one on this machine. */
+async function terminalWorkspace(orca: OrcaWorkerApi): Promise<string> {
+  const focused = await orca.host.call('workspace.readContext')
+  if (focused?.workspaceId) return focused.workspaceId
+  const { workspaces } = await orca.host.call('workspace.list')
+  const local = workspaces.find((item) => item.hostId === 'local')
+  if (local) return local.id
+  throw new PluginError('action_failed', 'Open any workspace in Orca first. The Coder terminal opens there.')
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -184,25 +192,25 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  orca.panels.handle('workspace.start', async ({ safeHost, workspaceId }, context) => {
+  orca.panels.handle('workspace.openInOrca', async ({ safeHost, workspaceId }, context) => {
     const deployment = findDeployment(await readDeployments(orca), safeHost)
     const token = await requireToken(orca, safeHost)
+    const progress = (phase: 'start' | 'download' | 'verify' | 'terminal') =>
+      orca.panels.post('open.progress', { safeHost, phase })
     try {
-      const status = await startWorkspace(deployment.url, token, workspaceId, context.signal)
-      orca.log(`Workspace ${workspaceId} on ${safeHost} is ${status}.`)
-      return { status }
-    } catch (error) {
-      throw fail(error, token)
-    }
-  })
-
-  orca.panels.handle('ssh.register', async ({ safeHost, workspaceId }, context) => {
-    const deployment = findDeployment(await readDeployments(orca), safeHost)
-    const token = await requireToken(orca, safeHost)
-    try {
-      const workspace = await fetchWorkspace(deployment.url, token, workspaceId, context.signal)
+      // Fail before touching Coder when Orca has no workspace to put the terminal in.
+      const target = await terminalWorkspace(orca)
+      let workspace = await fetchWorkspace(deployment.url, token, workspaceId, context.signal)
       if (workspace.status !== 'running') {
-        throw new PluginError('action_failed', 'Start the workspace before registering an SSH host.')
+        progress('start')
+        // ponytail: one start, then about 80 s of polling; a slower template needs a second click.
+        const status = BUSY.has(workspace.status)
+          ? await waitRunning(deployment.url, token, workspaceId, context.signal)
+          : await startWorkspace(deployment.url, token, workspaceId, context.signal, undefined, 40)
+        if (status !== 'running') {
+          throw new PluginError('action_failed', `The workspace is ${status}. Try again when it is running.`)
+        }
+        workspace = await fetchWorkspace(deployment.url, token, workspaceId, context.signal)
       }
       const paths = await ensureCli({
         dataDir: await pluginDataDir(orca.storage),
@@ -211,7 +219,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         token,
         pluginRoot: pluginRootFrom(import.meta.url),
         signal: context.signal,
-        onProgress: (phase) => orca.panels.post('binary.progress', { safeHost, phase })
+        onProgress: progress
       })
       await loginCli({
         bin: paths.binaryPath,
@@ -231,27 +239,22 @@ export default function activate(orca: OrcaWorkerApi): void {
         })
       })
       const configPath = sshConfigPath()
-      let written = true
-      let writeError: string | null = null
       try {
         await writeHostBlock(configPath, names.alias, block)
       } catch (error) {
-        written = false
-        writeError = errorMessage(error)
         orca.log(`Could not write the SSH config for ${names.alias}.`)
+        return { hostAlias: names.alias, block, configPath, written: false, writeError: errorMessage(error), terminalId: null }
       }
-      const hostMethod = detectHostMethod(orca)
-      const note = hostMethod ? `${hostMethodNote(hostMethod)} ` : ''
-      orca.log(`Registered SSH host ${names.alias}.`)
-      return {
-        hostAlias: names.alias,
-        block,
-        configPath,
-        written,
-        writeError,
-        steps: `${note}${sshSteps(names.alias)}`,
-        hostMethod
-      }
+      progress('terminal')
+      // The alias only holds [A-Za-z0-9_.:-] (hostNames checks it), so it needs no shell quoting.
+      const { terminalId } = await orca.host.call('terminal.create', {
+        workspaceId: target,
+        title: `Coder: ${workspace.name}`,
+        command: `ssh ${names.alias}`
+      })
+      if (orca.host.has('terminal.focus')) await orca.host.call('terminal.focus', { terminalId })
+      orca.log(`Opened ${names.alias} in terminal ${terminalId}.`)
+      return { hostAlias: names.alias, block, configPath, written: true, writeError: null, terminalId }
     } catch (error) {
       throw fail(error, token)
     }

@@ -1,19 +1,32 @@
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="Coder for Orca. Sign in from the sidebar. The plugin downloads the CLI and registers one SSH host.">
+  <img src="./assets/readme/hero.svg" width="100%" alt="Coder for Orca. Sign in from the sidebar. The plugin downloads the CLI and opens the workspace in an Orca terminal.">
 </p>
 
 <p align="center">
-  <img src="./assets/readme/workflow.svg" width="100%" alt="Four steps: add the deployment URL, paste the session token, register the host, then sync SSH in Settings.">
+  <img src="./assets/readme/workflow.svg" width="100%" alt="Steps: add the deployment URL, paste the session token, then click Open in Orca.">
 </p>
 
 ## Start
 
-Orca 1.4.247 or newer. Coder 2.29.0 or newer. macOS, Linux, and Windows.
+Orca 1.4.316 or newer. Coder 2.29.0 or newer. macOS, Linux, and Windows.
 
 1. Open the **Coder** panel.
 2. Add the deployment URL, for example `https://coder.example.com`.
 3. Open the login page and paste the session token. Orca stores it as a plugin secret.
-4. Start the workspace if it is stopped, then register it.
+4. Click **Open in Orca** next to a workspace.
+
+**Open in Orca** starts the workspace if it is stopped and waits until it runs. It downloads
+the CLI the first time and writes the SSH host. Then it opens a terminal in the Orca workspace
+you have focused, runs `ssh` into the Coder workspace, and switches to that terminal. If no
+Orca workspace is focused, it uses the first one on this computer.
+
+### What it does not do
+
+You get a shell in the Coder workspace, in an Orca terminal. You do not get a remote project:
+Orca's file explorer, editor, source control and agents still run on your computer, not in
+the Coder workspace. Orca's plugin API cannot add an SSH target or open a folder on one
+([docs/orca-host-api-gap.md](docs/orca-host-api-gap.md)). For a remote project, add the
+host once in **Settings → SSH** (**Sync ~/.ssh/config** imports it), then open a folder on it.
 
 Add another URL when you use more than one deployment. Each deployment keeps its own session.
 
@@ -28,15 +41,17 @@ The plugin writes one `Host` block into your OpenSSH config. The name is one con
 
 `ProxyCommand` runs the downloaded CLI with `coder ssh --stdio`, using the same flags as the [Coder extension for VS Code](https://github.com/coder/vscode-coder).
 
-Open **Settings → SSH** and click **Sync ~/.ssh/config** (or **Add all**). If the host is still missing, click **Add Target**, choose it in the OpenSSH config picker, and click **Save**.
+The panel shows it only as a small "Advanced" line after you open a workspace. If the plugin
+cannot write the SSH config, the panel shows the block and a **Save host block** button.
 
 The block sets `StrictHostKeyChecking` to `no`, matching the VS Code extension, because the session goes through the Coder CLI.
 
 ## Not in this version
 
-You can sign in, list workspaces, start a stopped workspace, and register one running workspace.
+You can sign in, list workspaces, and open one in an Orca terminal, starting it if it is stopped.
 
 - Creating a workspace from a template
+- A remote project in Orca (see above)
 - An Open in Orca button on the Coder server
 - Installing agent CLIs inside the workspace
 - A listing in the Orca catalog
