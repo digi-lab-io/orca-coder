@@ -7,7 +7,7 @@
   "author": {
     "name": "4F2E4A2E"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": "https://github.com/4F2E4A2E/orca-coder",
   "engines": {
     "orca": ">=1.4.247"

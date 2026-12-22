@@ -45,4 +45,4 @@ You can sign in, list workspaces, start a stopped workspace, and register one ru
 
 The plugin downloads the CLI from your deployment and checks the detached signature against Coder's release key before it runs the binary. The session token stays in plugin secrets. The SSH config does not contain it.
 
-The check uses [OpenPGP.js](https://github.com/openpgpjs/openpgpjs) 5.11.3, which is LGPL-3.0-or-later. That license is in [`vendor/LICENSE`](vendor/LICENSE). The rest of this project is [MIT](LICENSE).
+The check uses [OpenPGP.js](https://github.com/openpgpjs/openpgpjs) 5.11.3, which is LGPL-3.0-or-later. That license is in [`vendor/LICENSE`](vendor/LICENSE). That code keeps its own license. The rest of this project is [Apache 2.0](LICENSE), copyright Digital Lab Austria GmbH. Copies and changes must keep the [`NOTICE`](NOTICE) file.

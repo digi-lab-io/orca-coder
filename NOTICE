@@ -1,0 +1,11 @@
+Orca Coder
+Copyright 2026 Digital Lab Austria GmbH
+
+Source: https://github.com/digi-lab-io/orca-coder
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes OpenPGP.js 5.11.3 (https://github.com/openpgpjs/openpgpjs)
+in vendor/, which is licensed under the GNU Lesser General Public License,
+version 3 or later (LGPL-3.0-or-later). See vendor/LICENSE. The Apache License
+does not apply to that code.
